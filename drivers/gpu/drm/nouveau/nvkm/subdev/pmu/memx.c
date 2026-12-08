@@ -61,9 +61,11 @@ nvkm_memx_init(struct nvkm_pmu *pmu, struct nvkm_memx **pmemx)
 	memx->size = reply[1];
 
 	/* acquire data segment access */
-	do {
-		nvkm_wr32(device, 0x10a580, 0x00000003);
-	} while (nvkm_rd32(device, 0x10a580) != 0x00000003);
+	if (device->card_type < NV_C0) {
+		do {
+			nvkm_wr32(device, 0x10a580, 0x00000003);
+		} while (nvkm_rd32(device, 0x10a580) != 0x00000003);
+	}
 	nvkm_wr32(device, 0x10a1c0, 0x01000000 | memx->base);
 	return 0;
 }
@@ -82,7 +84,8 @@ nvkm_memx_fini(struct nvkm_memx **pmemx, bool exec)
 
 	/* release data segment access */
 	finish = nvkm_rd32(device, 0x10a1c0) & 0x00ffffff;
-	nvkm_wr32(device, 0x10a580, 0x00000000);
+	if (device->card_type < NV_C0)
+		nvkm_wr32(device, 0x10a580, 0x00000000);
 
 	/* call MEMX process to execute the script, and wait for reply */
 	if (exec) {

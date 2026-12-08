@@ -52,7 +52,8 @@ ramddr3_cl[] = {
 
 static const struct ramxlat
 ramddr3_wr[] = {
-	{ 5, 1 }, { 6, 2 }, { 7, 3 }, { 8, 4 }, { 10, 5 }, { 12, 6 },
+	{ 5, 1 }, { 6, 2 }, { 7, 3 }, { 8, 4 }, { 9, 5 }, { 10, 5 },
+	{ 11, 6 }, { 12, 6 }, { 13, 7 },
 	/* the below are mentioned in some, but not all, ddr3 docs */
 	{ 14, 7 }, { 15, 7 }, { 16, 0 },
 	{ -1 }

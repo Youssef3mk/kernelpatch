@@ -27,6 +27,7 @@
 #include <subdev/bios/vmap.h>
 #include <subdev/bios/volt.h>
 #include <subdev/therm.h>
+#include <linux/delay.h>
 
 int
 nvkm_volt_get(struct nvkm_volt *volt)
@@ -72,7 +73,17 @@ nvkm_volt_set(struct nvkm_volt *volt, u32 uv)
 		return ret;
 	}
 
-	ret = volt->func->vid_set(volt, volt->vid[best].vid);
+	{
+		int prev_vid = (subdev->device->card_type == NV_C0 &&
+				volt->func->vid_get) ?
+			       volt->func->vid_get(volt) : -1;
+
+		ret = volt->func->vid_set(volt, volt->vid[best].vid);
+		/* Match NVIDIA 390: wait ~195 us for VRM settling after VID changes. */
+		if (ret == 0 && subdev->device->card_type == NV_C0 &&
+		    prev_vid != volt->vid[best].vid)
+			udelay(195);
+	}
 	nvkm_debug(subdev, "set req %duv to %duv: %d\n", uv,
 		   volt->vid[best].uv, ret);
 	return ret;

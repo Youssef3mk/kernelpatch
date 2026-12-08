@@ -184,7 +184,7 @@ nvkm_chan_remove(struct nvkm_chan *chan, bool preempt)
 	struct nvkm_runl *runl = chan->cgrp->runl;
 
 	mutex_lock(&runl->mutex);
-	if (preempt && chan->func->preempt)
+	if (preempt && chan->func->preempt && !runl->wedged)
 		nvkm_chan_preempt_locked(chan, true);
 	nvkm_chan_remove_locked(chan);
 	nvkm_runl_update_locked(runl, true);
@@ -198,6 +198,10 @@ nvkm_chan_insert(struct nvkm_chan *chan)
 	struct nvkm_runl *runl = cgrp->runl;
 
 	mutex_lock(&runl->mutex);
+	if (unlikely(runl->wedged)) {
+		mutex_unlock(&runl->mutex);
+		return;
+	}
 	if (WARN_ON(!list_empty(&chan->head))) {
 		mutex_unlock(&runl->mutex);
 		return;

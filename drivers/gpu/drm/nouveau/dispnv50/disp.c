@@ -228,6 +228,10 @@ MODULE_PARM_DESC(kms_vram_pushbuf, "Place EVO/NVD push buffers in VRAM (default:
 static int nv50_dmac_vram_pushbuf = -1;
 module_param_named(kms_vram_pushbuf, nv50_dmac_vram_pushbuf, int, 0400);
 
+MODULE_PARM_DESC(vblank_continuous, "Keep vblank IRQs continuously enabled for high-refresh displays (default: 0)");
+static int nouveau_vblank_continuous = 0;
+module_param_named(vblank_continuous, nouveau_vblank_continuous, int, 0400);
+
 int
 nv50_dmac_create(struct nouveau_drm *drm,
 		 const s32 *oclass, u8 head, void *data, u32 size, s64 syncbuf,
@@ -353,8 +357,7 @@ nv50_outp_atomic_check_view(struct drm_encoder *encoder,
 			 * refresh rate)
 			 */
 			if (mode->hdisplay == native_mode->hdisplay &&
-			    mode->vdisplay == native_mode->vdisplay &&
-			    mode->type & DRM_MODE_TYPE_DRIVER)
+			    mode->vdisplay == native_mode->vdisplay)
 				break;
 			mode = native_mode;
 			asyc->scaler.full = true;
@@ -829,6 +832,9 @@ nv50_hdmi_enable(struct drm_encoder *encoder, struct nouveau_crtc *nv_crtc,
 	if (!drm_hdmi_avi_infoframe_from_display_mode(&infoframe.avi, &nv_connector->base, mode)) {
 		drm_hdmi_avi_infoframe_quant_range(&infoframe.avi, &nv_connector->base, mode,
 						   HDMI_QUANTIZATION_RANGE_FULL);
+		/* Match NVIDIA 390: advertise IT graphics content to avoid blurry HDMI TV text. */
+		infoframe.avi.itc = true;
+		infoframe.avi.content_type = HDMI_CONTENT_TYPE_GRAPHICS;
 
 		size = hdmi_infoframe_pack(&infoframe, args->data, data_len);
 	} else {
@@ -2165,6 +2171,41 @@ nv50_disp_atomic_commit_wndw(struct drm_atomic_commit *state, u32 *interlock)
 	}
 }
 
+static int
+nv50_disp_wait_for_fences(struct drm_device *dev,
+			  struct drm_atomic_state *state, bool pre_swap)
+{
+	struct nouveau_drm *drm = nouveau_drm(dev);
+	struct drm_plane *plane;
+	struct drm_plane_state *new_plane_state;
+	long ret;
+	int i;
+
+	for_each_new_plane_in_state(state, plane, new_plane_state, i) {
+		if (!new_plane_state->fence)
+			continue;
+
+		ret = dma_fence_wait_timeout(new_plane_state->fence, pre_swap,
+					     10 * HZ);
+		if (ret < 0)
+			return ret;
+		if (ret == 0) {
+			NV_ERROR(drm, "atomic commit fence wait timed out on plane %s; releasing fence\n",
+				 plane->name);
+			dma_fence_put(new_plane_state->fence);
+			new_plane_state->fence = NULL;
+			if (pre_swap)
+				return -ETIMEDOUT;
+			continue;
+		}
+
+		dma_fence_put(new_plane_state->fence);
+		new_plane_state->fence = NULL;
+	}
+
+	return 0;
+}
+
 static void
 nv50_disp_atomic_commit_tail(struct drm_atomic_commit *state)
 {
@@ -2184,7 +2225,7 @@ nv50_disp_atomic_commit_tail(struct drm_atomic_commit *state)
 
 	NV_ATOMIC(drm, "commit %d %d\n", atom->lock_core, atom->flush_disable);
 	nv50_crc_atomic_stop_reporting(state);
-	drm_atomic_helper_wait_for_fences(dev, state, false);
+	nv50_disp_wait_for_fences(dev, state, false);
 	drm_atomic_helper_wait_for_dependencies(state);
 	drm_dp_mst_atomic_wait_for_dependencies(state);
 	drm_atomic_helper_update_legacy_modeset_state(dev, state);
@@ -2448,7 +2489,7 @@ nv50_disp_atomic_commit(struct drm_device *dev,
 		goto done;
 
 	if (!nonblock) {
-		ret = drm_atomic_helper_wait_for_fences(dev, state, true);
+		ret = nv50_disp_wait_for_fences(dev, state, true);
 		if (ret)
 			goto err_cleanup;
 	}
@@ -3012,7 +3053,7 @@ nv50_display_create(struct drm_device *dev)
 	}
 
 	/* Disable vblank irqs aggressively for power-saving, safe on nv50+ */
-	dev->vblank_disable_immediate = true;
+	dev->vblank_disable_immediate = !nouveau_vblank_continuous;
 
 	nv50_audio_component_init(drm);
 

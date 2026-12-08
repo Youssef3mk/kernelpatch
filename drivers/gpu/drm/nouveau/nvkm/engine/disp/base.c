@@ -260,3 +260,19 @@ nvkm_disp_new_(const struct nvkm_disp_func *func, struct nvkm_device *device,
 	return nvkm_event_init(func->uevent, &disp->engine.subdev, 1, ARRAY_SIZE(disp->chan),
 			       &disp->uevent);
 }
+
+u32
+nvkm_disp_max_pclk_khz(struct nvkm_disp *disp)
+{
+	struct nvkm_head *head;
+	u32 max_khz = 0;
+
+	if (!disp)
+		return 0;
+
+	list_for_each_entry(head, &disp->heads, head) {
+		if (head->arm.vtotal && head->arm.htotal && head->arm.hz)
+			max_khz = max(max_khz, head->arm.hz / 1000);
+	}
+	return max_khz;
+}

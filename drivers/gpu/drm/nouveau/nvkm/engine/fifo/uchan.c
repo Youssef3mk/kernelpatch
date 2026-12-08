@@ -351,6 +351,8 @@ nvkm_uchan_new(struct nvkm_fifo *fifo, struct nvkm_cgrp *cgrp, const struct nvkm
 	runl = nvkm_runl_get(fifo, args->v0.runlist, 0);
 	if (!runl)
 		return -EINVAL;
+	if (unlikely(runl->wedged))
+		return -ENODEV;
 
 	if (args->v0.vmm) {
 		vmm = nvkm_uvmm_search(oclass->client, args->v0.vmm);

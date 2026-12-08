@@ -448,7 +448,8 @@ gf119_head_state(struct nvkm_head *head, struct nvkm_head_state *state)
 	case 0: state->or.depth = 18; break; /*XXX: "default" */
 	default:
 		state->or.depth = 18;
-		WARN_ON(1);
+		nvkm_debug(&head->disp->engine.subdev,
+			   "gf119_head_state: unknown or.depth, defaulting to 18\n");
 		break;
 	}
 }

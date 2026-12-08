@@ -29,6 +29,8 @@
 #include <subdev/bios/perf.h>
 #include <subdev/bios/vpstate.h>
 #include <subdev/fb.h>
+#include <linux/pm_runtime.h>
+#include <subdev/pci.h>
 #include <subdev/therm.h>
 #include <subdev/volt.h>
 
@@ -156,6 +158,223 @@ nvkm_cstate_get(struct nvkm_clk *clk, struct nvkm_pstate *pstate, int cstatei)
 	return NULL;
 }
 
+static bool
+nvkm_clk_fermi_xbar_outer(struct nvkm_subdev *subdev)
+{
+	struct nvkm_device *device = subdev->device;
+	u32 fbp = nvkm_rd32(device, 0x022438);
+	u32 mask = nvkm_rd32(device, 0x022554);
+	u32 slices = nvkm_rd32(device, 0x17e8dc) >> 28;
+	u32 act = fbp - hweight32(mask & (fbp < 32 ? (1U << fbp) - 1 : ~0U));
+
+	return act == 1 && slices >= 2;
+}
+
+static bool
+nvkm_clk_vc_field(struct nvkm_clk *clk, struct nvkm_pstate *pstate,
+		  u8 *id, u8 *thr)
+{
+	struct nvkm_device *device = clk->subdev.device;
+	struct nvkm_bios *bios = device->bios;
+	struct nvkm_volt *volt = device->volt;
+	struct nvbios_perfE perfE;
+	u8 ver, hdr, cnt, len;
+	u32 data;
+	int i = 0, uv2, uv14;
+
+	if (!volt || device->card_type != NV_C0)
+		return false;
+
+	while ((data = nvbios_perfEp(bios, i++, &ver, &hdr, &cnt, &len, &perfE))) {
+		if (perfE.pstate != pstate->pstate)
+			continue;
+		if (ver != 0x40 || hdr <= 0x10)
+			return false;
+		*id = nvbios_rd08(bios, data + 0x0e);
+		*thr = nvbios_rd08(bios, data + 0x10);
+		if (!*thr)
+			return false;
+		uv2 = nvkm_volt_map(volt, pstate->base.voltage, clk->temp);
+		uv14 = nvkm_volt_map(volt, *id, clk->temp);
+		if (uv2 <= 0 || uv14 < uv2 ||
+		    (u32)uv14 < volt->min_uv || (u32)uv14 > volt->max_uv)
+			return false;
+		return true;
+	}
+	return false;
+}
+
+static bool
+nvkm_clk_vc_hot(struct nvkm_clk *clk, u8 thr)
+{
+	struct nvkm_therm *therm = clk->subdev.device->therm;
+	int temp = therm ? nvkm_therm_temp_get(therm) : -ENODEV;
+	u8 st = clk->cold_volt_state;
+
+	if (temp < 0)
+		return true;
+	if (st == 0)
+		st = (temp >= thr + 5) ? 2 : 1;
+	else if (st == 1 && temp >= thr + 5)
+		st = 2;
+	else if (st == 2 && temp < thr)
+		st = 1;
+	clk->cold_volt_state = st;
+	return st == 2;
+}
+
+static u8
+nvkm_clk_vc_id(struct nvkm_clk *clk, struct nvkm_pstate *pstate, u8 id)
+{
+	u8 id14, thr;
+
+	if (id != pstate->base.voltage ||
+	    !nvkm_clk_vc_field(clk, pstate, &id14, &thr))
+		return id;
+	return nvkm_clk_vc_hot(clk, thr) ? id : id14;
+}
+
+static void
+nvkm_clk_vc_poll(struct nvkm_clk *clk)
+{
+	struct nvkm_device *device = clk->subdev.device;
+	struct nvkm_volt *volt = device->volt;
+	struct nvkm_pstate *pstate;
+	u8 id14, thr, was;
+	int idx = 0;
+
+	if (!volt || device->card_type != NV_C0 || clk->pstate < 0)
+		return;
+
+	list_for_each_entry(pstate, &clk->states, head) {
+		if (idx++ != clk->pstate)
+			continue;
+		if (!nvkm_clk_vc_field(clk, pstate, &id14, &thr))
+			return;
+		was = clk->cold_volt_state;
+		nvkm_clk_vc_hot(clk, thr);
+		if (was && was == clk->cold_volt_state)
+			return;
+		{
+			u8 vid = (clk->cold_volt_state == 2) ?
+				 pstate->base.voltage : id14;
+
+			nvkm_volt_set_id(volt, vid, vid, clk->temp, 0);
+		}
+		return;
+	}
+}
+
+static int
+nvkm_clk_mem_prog(struct nvkm_subdev *subdev, struct nvkm_ram *ram, int khz)
+{
+	int ret;
+
+	do {
+		ret = ram->func->calc(ram, khz);
+		if (ret == 0)
+			ret = ram->func->prog(ram);
+	} while (ret > 0);
+	ram->func->tidy(ram);
+	if (ret < 0)
+		nvkm_error(subdev, "failed to reclock memory to %d kHz: %d\n",
+			   khz, ret);
+	return ret;
+}
+
+static int
+nvkm_clk_fermi_prog(struct nvkm_clk *clk, struct nvkm_pstate *pstate,
+		    bool do_mem, bool up)
+{
+	struct nvkm_subdev *subdev = &clk->subdev;
+	struct nvkm_device *device = subdev->device;
+	struct nvkm_therm *therm = device->therm;
+	struct nvkm_volt *volt = device->volt;
+	struct nvkm_ram *ram = device->fb ? device->fb->ram : NULL;
+	struct nvkm_cstate *cstate;
+	int khz = pstate->base.domain[nv_clk_src_mem];
+	u8 vid;
+	int ret = 0, mret = 0, err;
+
+	if (!list_empty(&pstate->list)) {
+		cstate = nvkm_cstate_get(clk, pstate, NVKM_CLK_CSTATE_HIGHEST);
+		cstate = nvkm_cstate_find_best(clk, pstate, cstate);
+		if (!cstate)
+			return -EINVAL;
+	} else {
+		cstate = &pstate->base;
+	}
+
+	vid = nvkm_clk_vc_id(clk, pstate, cstate->voltage);
+
+	if (therm) {
+		ret = nvkm_therm_cstate(therm, pstate->fanspeed, +1);
+		if (ret && ret != -ENODEV) {
+			nvkm_error(subdev, "failed to raise fan speed: %d\n", ret);
+			return ret;
+		}
+	}
+
+	if (volt) {
+		ret = nvkm_volt_set_id(volt, vid, pstate->base.voltage,
+				       clk->temp, +1);
+		if (ret && ret != -ENODEV) {
+			nvkm_error(subdev, "failed to raise voltage: %d\n", ret);
+			return ret;
+		}
+	}
+
+	ret = clk->func->calc(clk, cstate);
+	if (ret == 0) {
+		if (!do_mem) {
+			clk->fermi_prog_mask = ~0U;
+			ret = clk->func->prog(clk);
+			clk->func->tidy(clk);
+		} else if (nvkm_clk_fermi_xbar_outer(subdev)) {
+			/* GF108/GF117: keep XBAR2CLK fast while MCLK transitions. */
+			if (!up)
+				mret = nvkm_clk_mem_prog(subdev, ram, khz);
+			if (mret >= 0) {
+				clk->fermi_prog_mask = ~0U;
+				ret = clk->func->prog(clk);
+			}
+			if (up && mret >= 0)
+				mret = nvkm_clk_mem_prog(subdev, ram, khz);
+			clk->func->tidy(clk);
+		} else {
+			/* GF100..GF116, GF119: Memory outside XBAR2CLK. */
+			clk->fermi_prog_mask = up ? ~(u32)BIT(2) : (u32)BIT(2);
+			ret = clk->func->prog(clk);
+			mret = nvkm_clk_mem_prog(subdev, ram, khz);
+			if (mret >= 0) {
+				clk->fermi_prog_mask = up ? (u32)BIT(2) : ~(u32)BIT(2);
+				ret |= clk->func->prog(clk);
+			}
+			clk->fermi_prog_mask = ~0U;
+			clk->func->tidy(clk);
+		}
+	}
+
+	/* Keep voltage raised if a mux or memory switch failed. */
+	if (ret || mret < 0)
+		volt = NULL;
+
+	if (volt) {
+		err = nvkm_volt_set_id(volt, vid, pstate->base.voltage,
+				       clk->temp, -1);
+		if (err && err != -ENODEV)
+			nvkm_error(subdev, "failed to lower voltage: %d\n", err);
+	}
+
+	if (therm) {
+		err = nvkm_therm_cstate(therm, pstate->fanspeed, -1);
+		if (err && err != -ENODEV)
+			nvkm_error(subdev, "failed to lower fan speed: %d\n", err);
+	}
+
+	return (mret < 0) ? mret : ret;
+}
+
 static int
 nvkm_cstate_prog(struct nvkm_clk *clk, struct nvkm_pstate *pstate, int cstatei)
 {
@@ -280,19 +499,65 @@ nvkm_pstate_prog(struct nvkm_clk *clk, int pstatei)
 	}
 
 	nvkm_debug(subdev, "setting performance state %d\n", pstatei);
-	clk->pstate = pstatei;
+	{
+		enum nvkm_pcie_speed speed;
+		bool fermi_mem_reclock, do_mem, up;
+		int was = clk->pstate;
 
-	nvkm_pcie_set_link(pci, pstate->pcie_speed, pstate->pcie_width);
+		if (pstatei < 0 || pstatei >= clk->state_nr)
+			return -EINVAL;
 
-	if (fb && fb->ram && fb->ram->func->calc) {
-		struct nvkm_ram *ram = fb->ram;
-		int khz = pstate->base.domain[nv_clk_src_mem];
-		do {
-			ret = ram->func->calc(ram, khz);
-			if (ret == 0)
-				ret = ram->func->prog(ram);
-		} while (ret > 0);
-		ram->func->tidy(ram);
+		up = (was < 0) || (pstatei > was);
+		if (fb && fb->ram)
+			clk->pstate = pstatei;
+		else
+			clk->pstate = -1;
+
+		speed = pstate->pcie_speed;
+		if (subdev->device->card_type == NV_C0) {
+			/*
+			 * 03 always stays at Gen1 (2.5 GT/s).  On battery,
+			 * active states (capped at 07) also stay at Gen1.
+			 * On AC power, 07 and above stay at Gen2 (5.0 GT/s,
+			 * clamped to max_speed by nvkm_pcie_set_link) so
+			 * 07 <-> 0a <-> 0f <-> 10 never retrain the link.
+			 */
+			if (pstate->pstate < 0x07 ||
+			    power_supply_is_system_supplied() <= 0)
+				speed = min_t(enum nvkm_pcie_speed, speed,
+					      NVKM_PCIE_SPEED_2_5);
+			else if (speed < NVKM_PCIE_SPEED_5_0)
+				speed = NVKM_PCIE_SPEED_5_0;
+		}
+
+		fermi_mem_reclock = nvkm_boolopt(subdev->device->cfgopt,
+						 "NvFermiMemReclock", false);
+		do_mem = fb && fb->ram && fb->ram->func->calc &&
+			 (subdev->device->card_type != NV_C0 || fermi_mem_reclock);
+
+		if (subdev->device->card_type == NV_C0) {
+			if (up)
+				nvkm_pcie_set_link(pci, speed, pstate->pcie_width);
+			ret = nvkm_clk_fermi_prog(clk, pstate, do_mem, up);
+			if (ret < 0) {
+				clk->pstate = was;
+				return ret;
+			}
+			if (!up)
+				nvkm_pcie_set_link(pci, speed, pstate->pcie_width);
+			return ret;
+		}
+
+		nvkm_pcie_set_link(pci, speed, pstate->pcie_width);
+
+		if (do_mem) {
+			struct nvkm_ram *ram = fb->ram;
+			int khz = pstate->base.domain[nv_clk_src_mem];
+
+			ret = nvkm_clk_mem_prog(subdev, ram, khz);
+			if (ret < 0)
+				return ret;
+		}
 	}
 
 	return nvkm_cstate_prog(clk, pstate, NVKM_CLK_CSTATE_HIGHEST);
@@ -303,10 +568,17 @@ nvkm_pstate_work(struct work_struct *work)
 {
 	struct nvkm_clk *clk = container_of(work, typeof(*clk), work);
 	struct nvkm_subdev *subdev = &clk->subdev;
-	int pstate;
+	struct device *dev = subdev->device->dev;
+	int prev_pwrsrc = clk->pwrsrc;
+	int pstate, rpm;
 
 	if (!atomic_xchg(&clk->waiting, 0))
 		return;
+	rpm = dev ? pm_runtime_get_if_in_use(dev) : -EINVAL;
+	if (rpm == 0) {
+		wake_up_all(&clk->wait);
+		return;
+	}
 	clk->pwrsrc = power_supply_is_system_supplied();
 
 	nvkm_trace(subdev, "P %d PWR %d U(AC) %d U(DC) %d A %d T %d°C D %d\n",
@@ -318,17 +590,36 @@ nvkm_pstate_work(struct work_struct *work)
 		pstate = (pstate < 0) ? clk->astate : pstate;
 		pstate = min(pstate, clk->state_nr - 1);
 		pstate = max(pstate, clk->dstate);
+		if (subdev->device->card_type == NV_C0 && clk->pwrsrc <= 0) {
+			struct nvkm_pstate *s;
+			int max_dc = 0, idx = 0;
+
+			list_for_each_entry(s, &clk->states, head) {
+				if (s->pstate <= 0x07)
+					max_dc = idx;
+				idx++;
+			}
+			pstate = min(pstate, max_dc);
+		}
 	} else {
 		pstate = clk->pstate = -1;
 	}
 
 	nvkm_trace(subdev, "-> %d\n", pstate);
-	if (pstate != clk->pstate) {
+	if (pstate != clk->pstate ||
+	    (pstate >= 0 && subdev->device->card_type == NV_C0 &&
+	     clk->pwrsrc != prev_pwrsrc)) {
 		int ret = nvkm_pstate_prog(clk, pstate);
 		if (ret) {
 			nvkm_error(subdev, "error setting pstate %d: %d\n",
 				   pstate, ret);
 		}
+	} else {
+		nvkm_clk_vc_poll(clk);
+	}
+	if (rpm > 0) {
+		pm_runtime_mark_last_busy(dev);
+		pm_runtime_put_autosuspend(dev);
 	}
 
 	wake_up_all(&clk->wait);
@@ -430,6 +721,16 @@ nvkm_pstate_new(struct nvkm_clk *clk, int idx)
 	pstate->pcie_width = perfE.pcie_width;
 	cstate = &pstate->base;
 	cstate->voltage = perfE.voltage;
+	/* Class A (universal boards): trust VBIOS voltage first. GF106M
+	 * L702X VBIOS undervolts 0f (862.5 mV vs factory 1.030 V VID 0x01),
+	 * so raise to 0x67 only when VBIOS asks for less. The clamp is
+	 * strictly scoped to Dell XPS 17 L702X (GF106M): other boards keep
+	 * their own factory VID/VMAP (e.g. GTS 450, GF119M 410M, Sony
+	 * GT 540M, or GF108 Quadro 600 whose 0f asks for VID 0x63). */
+	if (clk->subdev.device->chipset == 0xc3 &&
+	    nvkm_has_quirk(clk->subdev.device, NOUVEAU_QUIRK_DELL_SMM_THERMAL) &&
+	    pstate->pstate == 0x0f && perfE.voltage < 0x67)
+		cstate->voltage = 0x67;
 	cstate->domain[nv_clk_src_core] = perfE.core;
 	cstate->domain[nv_clk_src_shader] = perfE.shader;
 	cstate->domain[nv_clk_src_mem] = perfE.memory;
@@ -453,6 +754,9 @@ nvkm_pstate_new(struct nvkm_clk *clk, int idx)
 
 		cstate->domain[domain->name] = perfS.v40.freq;
 	}
+	/* shader = hot clock (2x core) if VBIOS omits it */
+	if (!cstate->domain[nv_clk_src_shader])
+		cstate->domain[nv_clk_src_shader] = cstate->domain[nv_clk_src_gpc];
 
 	data = nvbios_cstepEm(bios, pstate->pstate, &ver, &hdr, &cstepE);
 	if (data) {
@@ -465,6 +769,47 @@ nvkm_pstate_new(struct nvkm_clk *clk, int idx)
 	nvkm_pstate_info(clk, pstate);
 	list_add_tail(&pstate->head, &clk->states);
 	clk->state_nr++;
+
+	/* Quirk-defined synthetic P-states (e.g. 0a intermediate P3 and 10 OC)
+	 * — gated by NvFermiSynthClocks and restricted to matched boards in
+	 * quirks.h/pci.c so unmatched GPUs expose strictly VBIOS P-states. */
+	if (pstate->pstate == 0x0f &&
+	    nvkm_has_quirk(clk->subdev.device, NOUVEAU_QUIRK_SYNTH_PSTATES) &&
+	    nvkm_boolopt(clk->subdev.device->cfgopt, "NvFermiSynthClocks", false)) {
+		const struct nvkm_device_quirk *quirk = clk->subdev.device->quirk;
+		u8 i;
+
+		for (i = 0; i < quirk->synth_nr && i < NOUVEAU_MAX_SYNTH_PSTATES; i++) {
+			const struct nvkm_synth_pstate *sp = &quirk->synth[i];
+			struct nvkm_pstate *synth = kzalloc(sizeof(*synth), GFP_KERNEL);
+			u32 shader;
+
+			if (!synth)
+				continue;
+
+			INIT_LIST_HEAD(&synth->list);
+			synth->pstate = sp->pstate;
+			synth->fanspeed = pstate->fanspeed;
+			synth->pcie_speed = sp->pcie_speed ? sp->pcie_speed : pstate->pcie_speed;
+			synth->pcie_width = pstate->pcie_width;
+			synth->base = pstate->base;
+			if (sp->voltage)
+				synth->base.voltage = sp->voltage;
+			shader = sp->shader_khz ? sp->shader_khz : sp->core_khz * 2;
+			/* On GF100, nv_clk_src_gpc has mdiv=2000 (stores 2x shader kHz) */
+			synth->base.domain[nv_clk_src_gpc] = shader;
+			synth->base.domain[nv_clk_src_shader] = shader;
+			if (sp->mem_khz)
+				synth->base.domain[nv_clk_src_mem] = sp->mem_khz;
+			nvkm_pstate_info(clk, synth);
+			if (synth->pstate < pstate->pstate)
+				list_add_tail(&synth->head, &pstate->head);
+			else
+				list_add_tail(&synth->head, &clk->states);
+			clk->state_nr++;
+		}
+	}
+
 	return 0;
 }
 
@@ -529,6 +874,7 @@ nvkm_clk_ustate(struct nvkm_clk *clk, int req, int pwr)
 	if (ret >= 0) {
 		if (ret -= 2, pwr) clk->ustate_ac = ret;
 		else		   clk->ustate_dc = ret;
+		clk->pstate = -1;
 		return nvkm_pstate_calc(clk, true);
 	}
 	return ret;
@@ -560,6 +906,7 @@ nvkm_clk_dstate(struct nvkm_clk *clk, int req, int rel)
 	if ( rel) clk->dstate += rel;
 	clk->dstate = min(clk->dstate, clk->state_nr - 1);
 	clk->dstate = max(clk->dstate, 0);
+	clk->pstate = -1;
 	return nvkm_pstate_calc(clk, true);
 }
 
@@ -595,6 +942,7 @@ static int
 nvkm_clk_init(struct nvkm_subdev *subdev)
 {
 	struct nvkm_clk *clk = nvkm_clk(subdev);
+	struct nvkm_pci *pci = subdev->device->pci;
 	const struct nvkm_domain *clock = clk->domains;
 	int ret;
 
@@ -617,11 +965,40 @@ nvkm_clk_init(struct nvkm_subdev *subdev)
 	if (clk->func->init)
 		return clk->func->init(clk);
 
+	/* Synchronize initial PCIe link speed to match boot performance state on cold boot */
+	if (pci && (int)pci->pcie.speed == -1) {
+		struct nvkm_pstate *pstate, *boot_pstate = NULL;
+		list_for_each_entry(pstate, &clk->states, head) {
+			u32 core = pstate->base.domain[nv_clk_src_core];
+			u32 mem = pstate->base.domain[nv_clk_src_mem];
+			u32 bcore = clk->bstate.base.domain[nv_clk_src_core];
+			u32 bmem = clk->bstate.base.domain[nv_clk_src_mem];
+			u32 cdiff = (core > bcore) ? (core - bcore) : (bcore - core);
+			u32 mdiff = (mem > bmem) ? (mem - bmem) : (bmem - mem);
+
+			if (cdiff < 15000 && mdiff < 15000) {
+				boot_pstate = pstate;
+				break;
+			}
+		}
+		if (!boot_pstate) {
+			list_for_each_entry(pstate, &clk->states, head) {
+				if (pstate->pstate == 0x07) {
+					boot_pstate = pstate;
+					break;
+				}
+			}
+		}
+		if (boot_pstate)
+			nvkm_pcie_set_link(pci, boot_pstate->pcie_speed, boot_pstate->pcie_width);
+	}
+
 	clk->astate = clk->state_nr - 1;
 	clk->dstate = 0;
 	clk->pstate = -1;
 	clk->temp = 90; /* reasonable default value */
 	nvkm_pstate_calc(clk, true);
+	clk->pstate = -1;
 	return 0;
 }
 
@@ -674,6 +1051,7 @@ nvkm_clk_ctor(const struct nvkm_clk_func *func, struct nvkm_device *device,
 	clk->domains = func->domains;
 	clk->ustate_ac = -1;
 	clk->ustate_dc = -1;
+	clk->fermi_prog_mask = ~0U;
 	clk->allow_reclock = allow_reclock;
 
 	INIT_WORK(&clk->work, nvkm_pstate_work);

@@ -159,6 +159,9 @@ nvkm_pcie_set_link(struct nvkm_pci *pci, enum nvkm_pcie_speed speed, u8 width)
 	ret = pci->func->pcie.set_link(pci, speed, width);
 	if (ret < 0)
 		nvkm_error(subdev, "setting link failed: %i\n", ret);
+	else
+		pcie_capability_write_word(pci->pdev, PCI_EXP_DEVSTA,
+					   PCI_EXP_DEVSTA_CED);
 
 	return ret;
 }

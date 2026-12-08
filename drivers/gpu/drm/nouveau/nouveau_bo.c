@@ -202,6 +202,8 @@ nouveau_bo_fixup_align(struct nouveau_bo *nvbo, int *align, u64 *size)
 	} else {
 		*size = roundup_64(*size, (1 << nvbo->page));
 		*align = max((1 <<  nvbo->page), *align);
+		if (device->info.family >= NV_DEVICE_INFO_V0_FERMI)
+			*align = max_t(int, *align, 256);
 	}
 
 	*size = roundup_64(*size, PAGE_SIZE);

@@ -4,10 +4,15 @@
 #include <subdev/fb.h>
 #include <subdev/pmu.h>
 
+#include <linux/delay.h>
+
 struct ramfuc {
 	struct nvkm_memx *memx;
 	struct nvkm_fb *fb;
 	int sequence;
+	bool direct_exec;        /* bypass PMU MEMX, write registers directly */
+	bool irq_held;           /* direct_exec: inside block/unblock window */
+	unsigned long irq_flags; /* direct_exec: saved IRQ state */
 };
 
 struct ramfuc_reg {
@@ -55,9 +60,23 @@ ramfuc_reg(u32 addr)
 	};
 }
 
+static inline void ramfuc_unblock(struct ramfuc *ram);
+
 static inline int
 ramfuc_init(struct ramfuc *ram, struct nvkm_fb *fb)
 {
+	if (ram->direct_exec) {
+		/* Direct MMIO mode: skip PMU MEMX init entirely.  IRQs are
+		 * disabled later, only inside the ram_block()/ram_unblock()
+		 * window, mirroring the PMU script's host-block semantics.
+		 */
+		ram->sequence++;
+		ram->fb = fb;
+		ram->memx = NULL;
+		ram->irq_held = false;
+		return 0;
+	}
+
 	int ret = nvkm_memx_init(fb->subdev.device->pmu, &ram->memx);
 	if (ret)
 		return ret;
@@ -72,8 +91,16 @@ ramfuc_exec(struct ramfuc *ram, bool exec)
 {
 	int ret = 0;
 	if (ram->fb) {
-		ret = nvkm_memx_fini(&ram->memx, exec);
-		ram->fb = NULL;
+		if (ram->direct_exec) {
+			/* Direct mode: writes already done.  Restore IRQs
+			 * if a block window was left open (error path). */
+			if (ram->irq_held)
+				ramfuc_unblock(ram);
+			ram->fb = NULL;
+		} else {
+			ret = nvkm_memx_fini(&ram->memx, exec);
+			ram->fb = NULL;
+		}
 	}
 	return ret;
 }
@@ -95,10 +122,19 @@ ramfuc_wr32(struct ramfuc *ram, struct ramfuc_reg *reg, u32 data)
 	reg->sequence = ram->sequence;
 	reg->data = data;
 
-	for (mask = reg->mask; mask > 0; mask = (mask & ~1) >> 1) {
-		if (mask & 1)
-			nvkm_memx_wr32(ram->memx, reg->addr+off, reg->data);
-		off += reg->stride;
+	if (ram->direct_exec) {
+		struct nvkm_device *device = ram->fb->subdev.device;
+		for (mask = reg->mask; mask > 0; mask = (mask & ~1) >> 1) {
+			if (mask & 1)
+				nvkm_wr32(device, reg->addr+off, reg->data);
+			off += reg->stride;
+		}
+	} else {
+		for (mask = reg->mask; mask > 0; mask = (mask & ~1) >> 1) {
+			if (mask & 1)
+				nvkm_memx_wr32(ram->memx, reg->addr+off, reg->data);
+			off += reg->stride;
+		}
 	}
 }
 
@@ -122,25 +158,74 @@ ramfuc_mask(struct ramfuc *ram, struct ramfuc_reg *reg, u32 mask, u32 data)
 static inline void
 ramfuc_wait(struct ramfuc *ram, u32 addr, u32 mask, u32 data, u32 nsec)
 {
-	nvkm_memx_wait(ram->memx, addr, mask, data, nsec);
+	if (ram->direct_exec) {
+		struct nvkm_device *device = ram->fb->subdev.device;
+		u32 timeout_us = nsec / 1000 + 1;
+		u32 i;
+		for (i = 0; i < timeout_us; i++) {
+			if ((nvkm_rd32(device, addr) & mask) == data)
+				return;
+			udelay(1);
+		}
+		nvkm_warn(&ram->fb->subdev,
+			  "ramfuc_wait timeout: 0x%06x & 0x%08x != 0x%08x after %u us\n",
+			  addr, mask, data, timeout_us);
+	} else {
+		nvkm_memx_wait(ram->memx, addr, mask, data, nsec);
+	}
 }
 
 static inline void
 ramfuc_nsec(struct ramfuc *ram, u32 nsec)
 {
-	nvkm_memx_nsec(ram->memx, nsec);
+	if (ram->direct_exec) {
+		if (nsec <= 10000)
+			ndelay(nsec);
+		else
+			udelay(nsec / 1000);
+	} else {
+		nvkm_memx_nsec(ram->memx, nsec);
+	}
 }
 
 static inline void
 ramfuc_wait_vblank(struct ramfuc *ram)
 {
-	nvkm_memx_wait_vblank(ram->memx);
+	if (ram->direct_exec) {
+		/* PDAEMON INPUT (0x10a7c4) is not host-readable on Fermi;
+		 * poll head-0 raster line against armed vblank start. */
+		struct nvkm_device *device = ram->fb->subdev.device;
+		u32 vblanks = nvkm_rd32(device, 0x610af4) >> 16;
+		u32 i, vline;
+
+		if (!vblanks || vblanks > 0x3fff)
+			return;
+		for (i = 0; i < 45000; i++) {
+			vline = nvkm_rd32(device, 0x616340) & 0xffff;
+			if (vline < vblanks)
+				break;
+			udelay(1);
+		}
+		for (; i < 45000; i++) {
+			vline = nvkm_rd32(device, 0x616340) & 0xffff;
+			if (vline >= vblanks)
+				return;
+			udelay(1);
+		}
+		nvkm_warn(&ram->fb->subdev, "ramfuc_wait_vblank timeout\n");
+	} else {
+		nvkm_memx_wait_vblank(ram->memx);
+	}
 }
 
 static inline void
 ramfuc_train(struct ramfuc *ram)
 {
-	nvkm_memx_train(ram->memx);
+	if (!ram->direct_exec)
+		nvkm_memx_train(ram->memx);
+	/* In direct mode, training is skipped — would require
+	 * a separate direct implementation if needed.
+	 */
 }
 
 static inline int
@@ -152,13 +237,41 @@ ramfuc_train_result(struct nvkm_fb *fb, u32 *result, u32 rsize)
 static inline void
 ramfuc_block(struct ramfuc *ram)
 {
-	nvkm_memx_block(ram->memx);
+	if (ram->direct_exec) {
+		/* Best effort only: the host cannot assert FB_PAUSE
+		 * (0x10a7e0 PRIVRING-faults), so engines may still touch
+		 * VRAM.  Gate engine->FB paths like memx_func_enter does
+		 * and keep the CPU off VRAM with IRQs disabled. */
+		struct nvkm_device *device = ram->fb->subdev.device;
+
+		if (ram->irq_held)
+			return;
+		nvkm_mask(device, 0x001620, 0x00000aa2, 0x00000000);
+		nvkm_mask(device, 0x001620, 0x00000001, 0x00000000);
+		nvkm_mask(device, 0x0026f0, 0x00000001, 0x00000000);
+		local_irq_save(ram->irq_flags);
+		ram->irq_held = true;
+	} else {
+		nvkm_memx_block(ram->memx);
+	}
 }
 
 static inline void
 ramfuc_unblock(struct ramfuc *ram)
 {
-	nvkm_memx_unblock(ram->memx);
+	if (ram->direct_exec) {
+		struct nvkm_device *device = ram->fb->subdev.device;
+
+		if (!ram->irq_held)
+			return;
+		local_irq_restore(ram->irq_flags);
+		ram->irq_held = false;
+		nvkm_mask(device, 0x0026f0, 0x00000001, 0x00000001);
+		nvkm_mask(device, 0x001620, 0x00000001, 0x00000001);
+		nvkm_mask(device, 0x001620, 0x00000aa2, 0x00000aa2);
+	} else {
+		nvkm_memx_unblock(ram->memx);
+	}
 }
 
 #define ram_init(s,p)        ramfuc_init(&(s)->base, (p))

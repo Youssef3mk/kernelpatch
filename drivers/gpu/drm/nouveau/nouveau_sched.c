@@ -414,7 +414,7 @@ nouveau_sched_init(struct nouveau_sched *sched, struct nouveau_drm *drm,
 	int ret;
 
 	if (!wq) {
-		wq = alloc_workqueue("nouveau_sched_wq_%d", WQ_PERCPU,
+		wq = alloc_workqueue("nouveau_sched_wq_%d", NOUVEAU_WQ_FLAGS,
 				     WQ_MAX_ACTIVE,
 				     current->pid);
 		if (!wq)
@@ -493,13 +493,20 @@ nouveau_sched_job_list_empty(struct nouveau_sched *sched)
 	return empty;
 }
 
+/* Wait until every job submitted to the scheduler has finished. */
+void
+nouveau_sched_wait_idle(struct nouveau_sched *sched)
+{
+	wait_event(sched->job.wq, nouveau_sched_job_list_empty(sched));
+}
+
 static void
 nouveau_sched_fini(struct nouveau_sched *sched)
 {
 	struct drm_gpu_scheduler *drm_sched = &sched->base;
 	struct drm_sched_entity *entity = &sched->entity;
 
-	wait_event(sched->job.wq, nouveau_sched_job_list_empty(sched));
+	nouveau_sched_wait_idle(sched);
 
 	drm_sched_entity_fini(entity);
 	drm_sched_fini(drm_sched);

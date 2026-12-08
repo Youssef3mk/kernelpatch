@@ -101,10 +101,7 @@ struct nvkm_device_func {
 	bool cpu_coherent;
 };
 
-struct nvkm_device_quirk {
-	u8 tv_pin_mask;
-	u8 tv_gpio;
-};
+#include <core/quirks.h>
 
 struct nvkm_device_chip {
 	const char *name;

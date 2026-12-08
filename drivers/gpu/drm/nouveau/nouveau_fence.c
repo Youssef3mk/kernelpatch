@@ -41,8 +41,12 @@ static const struct dma_fence_ops nouveau_fence_ops_legacy;
 static inline struct nouveau_fence_chan *
 nouveau_fctx(struct nouveau_fence *fence)
 {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 1, 0)
 	return container_of(fence->base.extern_lock, struct nouveau_fence_chan,
 			    lock);
+#else
+	return container_of(fence->base.lock, struct nouveau_fence_chan, lock);
+#endif
 }
 
 static bool

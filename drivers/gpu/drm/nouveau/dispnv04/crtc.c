@@ -1258,7 +1258,9 @@ static const struct drm_crtc_helper_funcs nv04_crtc_helper_funcs = {
 	.prepare = nv_crtc_prepare,
 	.commit = nv_crtc_commit,
 	.mode_set = nv_crtc_mode_set,
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 0, 0)
 	.mode_set_base = nv04_crtc_mode_set_base,
+#endif
 	.disable = nv_crtc_disable,
 	.get_scanout_position = nouveau_display_scanoutpos,
 };

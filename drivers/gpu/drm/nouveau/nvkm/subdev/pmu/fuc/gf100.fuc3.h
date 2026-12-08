@@ -1260,7 +1260,7 @@ static uint32_t gf100_pmu_code[] = {
 	0xb8525413,
 	0x0bf406e1,
 /* 0x04b5: host_recv_wait */
-	0xcc17f1aa,
+	0x1d0ef4aa,
 	0x0614b604,
 	0xf10011cf,
 	0xb604c827,
@@ -1277,10 +1277,10 @@ static uint32_t gf100_pmu_code[] = {
 	0x07f10f24,
 	0x04b604c8,
 	0x0002d006,
-	0x27f004bd,
-	0x0007f040,
-	0xd00604b6,
-	0x04bd0002,
+	0x04bd04bd,
+	0x04bd04bd,
+	0x04bd04bd,
+	0x04bd04bd,
 /* 0x050a: host_init */
 	0x17f100f8,
 	0x14b60080,

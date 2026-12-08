@@ -344,10 +344,7 @@ nouveau_backlight_init(struct drm_connector *connector)
 		goto fail_alloc;
 	}
 
-	if (!nouveau_acpi_video_backlight_use_native()) {
-		NV_INFO(drm, "Skipping nv_backlight registration\n");
-		goto fail_alloc;
-	}
+	/* Always register nv_backlight to allow daemon-based sync workarounds */
 
 	if (!nouveau_get_backlight_name(backlight_name, bl)) {
 		NV_ERROR(drm, "Failed to retrieve a unique name for the backlight interface\n");

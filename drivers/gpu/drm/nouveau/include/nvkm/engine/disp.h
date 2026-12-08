@@ -69,6 +69,8 @@ struct nvkm_disp {
 	} client;
 };
 
+u32 nvkm_disp_max_pclk_khz(struct nvkm_disp *);
+
 int nv04_disp_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_disp **);
 int nv50_disp_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_disp **);
 int g84_disp_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_disp **);

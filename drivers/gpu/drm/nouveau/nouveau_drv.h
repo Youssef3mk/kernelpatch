@@ -55,6 +55,8 @@
 #include <drm/drm_file.h>
 #include <drm/drm_print.h>
 
+#include "nouveau_compat.h"
+
 #include <drm/ttm/ttm_bo.h>
 #include <drm/ttm/ttm_placement.h>
 
@@ -296,6 +298,15 @@ struct nouveau_drm {
 	/* power management */
 	struct nouveau_hwmon *hwmon;
 	struct nouveau_debugfs *debugfs;
+
+	/* hardware sysfs telemetry */
+	bool sysfs_telemetry_registered;
+	spinlock_t hw_busy_lock;
+	u64 hw_busy_last_ns;
+	u32 hw_busy_last_ref;
+	u32 hw_busy_last_cnt[4];
+	u8 hw_busy_last_pct[4];
+	bool hw_busy_primed;
 
 	/* led management */
 	struct nouveau_led *led;

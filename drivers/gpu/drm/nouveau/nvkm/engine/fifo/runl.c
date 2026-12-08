@@ -63,7 +63,7 @@ nvkm_runl_rc(struct nvkm_runl *runl)
 	struct nvkm_engn *engn;
 	unsigned long flags;
 	int rc, state, i;
-	bool reset;
+	bool reset, reset_failed = false;
 
 	/* Runlist is blocked before scheduling recovery - fetch count. */
 	BUG_ON(!mutex_is_locked(&runl->mutex));
@@ -114,7 +114,8 @@ nvkm_runl_rc(struct nvkm_runl *runl)
 
 		ENGN_DEBUG(engn, "resetting...");
 		/*TODO: can we do something less of a potential catastrophe on failure? */
-		WARN_ON(nvkm_engine_reset(engn->engine));
+		if (WARN_ON(nvkm_engine_reset(engn->engine)))
+			reset_failed = true;
 	}
 
 	/* Submit runlist update, and clear any remaining exception state. */
@@ -125,7 +126,32 @@ nvkm_runl_rc(struct nvkm_runl *runl)
 	/* Unblock runlist processing. */
 	while (rc--)
 		nvkm_runl_allow(runl);
-	runl->func->wait(runl);
+	if (runl->func->wait(runl) || reset_failed) {
+		bool newly_wedged = !runl->wedged;
+
+		/*
+		 * If runlist recovery or engine reset failed, remaining
+		 * channels on this runlist will never make forward progress.
+		 * Mark the runlist wedged so no new channels/fences attach,
+		 * error out all remaining channels so pending dma_fence
+		 * waiters do not deadlock, and emit a WEDGED=rebind uevent
+		 * so userspace can trigger automatic driver reload/rebind.
+		 */
+		runl->wedged = true;
+		RUNL_ERROR(runl, "rc recovery failed - runlist wedged, killing remaining channels");
+		nvkm_runl_foreach_cgrp_safe(cgrp, gtmp, runl) {
+			nvkm_cgrp_foreach_chan_safe(chan, ctmp, cgrp) {
+				nvkm_chan_error(chan, false);
+				nvkm_chan_remove_locked(chan);
+			}
+		}
+		if (newly_wedged && fifo->engine.subdev.device->dev) {
+			char *envp[] = { "WEDGED=rebind", NULL };
+
+			kobject_uevent_env(&fifo->engine.subdev.device->dev->kobj,
+					   KOBJ_CHANGE, envp);
+		}
+	}
 }
 
 static void
@@ -248,11 +274,16 @@ nvkm_runl_cgrp_get_cgid(struct nvkm_runl *runl, int id, unsigned long *pirqflags
 int
 nvkm_runl_preempt_wait(struct nvkm_runl *runl)
 {
+	if (unlikely(runl->wedged))
+		return -ENODEV;
+
 	return nvkm_msec(runl->fifo->engine.subdev.device, runl->fifo->timeout.chan_msec,
 		if (!runl->func->preempt_pending(runl))
 			break;
 
 		nvkm_runl_rc(runl);
+		if (unlikely(runl->wedged))
+			return -ENODEV;
 		usleep_range(1, 2);
 	) < 0 ? -ETIMEDOUT : 0;
 }
@@ -270,6 +301,11 @@ nvkm_runl_update_pending(struct nvkm_runl *runl)
 void
 nvkm_runl_update_locked(struct nvkm_runl *runl, bool wait)
 {
+	if (unlikely(runl->wedged)) {
+		atomic_set(&runl->changed, 0);
+		return;
+	}
+
 	if (atomic_xchg(&runl->changed, 0) && runl->func->update) {
 		runl->func->update(runl);
 		if (wait)
@@ -312,6 +348,7 @@ nvkm_runl_fini(struct nvkm_runl *runl)
 		runl->func->fini(runl);
 
 	flush_work(&runl->work);
+	runl->wedged = false;
 }
 
 void

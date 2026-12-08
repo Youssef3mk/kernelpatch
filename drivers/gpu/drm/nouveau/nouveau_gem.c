@@ -358,6 +358,10 @@ nouveau_gem_ioctl_new(struct drm_device *dev, void *data,
 	 */
 	nouveau_cli_disable_uvmm_noinit(cli);
 
+	/* Enforce 256-byte hardware alignment for Fermi+ render target / color buffer compatibility */
+	if (cli->device.info.family >= NV_DEVICE_INFO_V0_FERMI)
+		req->align = max_t(uint32_t, req->align, 256);
+
 	ret = nouveau_gem_new(cli, req->info.size, req->align,
 			      req->info.domain, req->info.tile_mode,
 			      req->info.tile_flags, &nvbo);

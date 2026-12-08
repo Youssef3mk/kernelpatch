@@ -4,6 +4,7 @@
 #include <drm/drm_gem.h>
 #include <drm/ttm/ttm_bo.h>
 #include <drm/ttm/ttm_placement.h>
+#include "nouveau_compat.h"
 
 struct nouveau_channel;
 struct nouveau_cli;

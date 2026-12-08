@@ -920,6 +920,14 @@ nv50_wndw_new_(const struct nv50_wndw_func *func, struct drm_device *dev,
 				nv50_wndw_zpos_default(&wndw->plane));
 		if (ret)
 			return ret;
+
+		if (type == DRM_PLANE_TYPE_PRIMARY ||
+		    type == DRM_PLANE_TYPE_CURSOR) {
+			ret = drm_plane_create_blend_mode_property(&wndw->plane,
+					BIT(DRM_MODE_BLEND_PREMULTI));
+			if (ret)
+				return ret;
+		}
 	}
 
 	return 0;

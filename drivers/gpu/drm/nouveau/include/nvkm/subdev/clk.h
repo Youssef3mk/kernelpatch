@@ -108,6 +108,8 @@ struct nvkm_clk {
 	u8  boost_mode;
 	u32 base_khz;
 	u32 boost_khz;
+	u32 fermi_prog_mask;
+	u8  cold_volt_state; /* 0 = unset, 1 = cold, 2 = warm */
 
 	/*XXX: die, these are here *only* to support the completely
 	 *     bat-shit insane what-was-nouveau_hw.c code
