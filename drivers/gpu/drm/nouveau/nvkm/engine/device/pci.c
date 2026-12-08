@@ -1785,7 +1785,7 @@ nvkm_device_pci_new(struct pci_dev *pci_dev, const char *cfg, const char *dbg,
 		pcid++;
 	}
 
-	if (!(pdev = kzalloc_obj(*pdev))) {
+	if (!(pdev = kzalloc(sizeof(*pdev), GFP_KERNEL))) {
 		pci_disable_device(pci_dev);
 		return -ENOMEM;
 	}

@@ -87,7 +87,7 @@ nouveau_gem_object_del(struct drm_gem_object *gem)
 		return;
 	}
 
-	ttm_bo_fini(&nvbo->bo);
+	ttm_bo_put(&nvbo->bo);
 
 	pm_runtime_mark_last_busy(dev);
 	pm_runtime_put_autosuspend(dev);
@@ -168,7 +168,7 @@ nouveau_gem_object_unmap(struct nouveau_bo *nvbo, struct nouveau_vma *vma)
 		return;
 	}
 
-	if (!(work = kmalloc_obj(*work))) {
+	if (!(work = kmalloc(sizeof(*work), GFP_KERNEL))) {
 		WARN_ON(dma_fence_wait_timeout(fence, false, 2 * HZ) <= 0);
 		nouveau_gem_object_delete(vma);
 		return;
@@ -313,20 +313,11 @@ nouveau_gem_info(struct drm_file *file_priv, struct drm_gem_object *gem,
 	rep->offset = nvbo->offset;
 	if (vmm->vmm.object.oclass >= NVIF_CLASS_VMM_NV50 &&
 	    !nouveau_cli_uvmm(cli)) {
-		int ret;
-
-		ret = ttm_bo_reserve(&nvbo->bo, false, false, NULL);
-		if (ret)
-			return ret;
-
 		vma = nouveau_vma_find(nvbo, vmm);
-		if (!vma) {
-			ttm_bo_unreserve(&nvbo->bo);
+		if (!vma)
 			return -EINVAL;
-		}
 
 		rep->offset = vma->addr;
-		ttm_bo_unreserve(&nvbo->bo);
 	} else
 		rep->offset = 0;
 
@@ -526,7 +517,6 @@ retry:
 			if (unlikely(ret)) {
 				if (ret != -ERESTARTSYS)
 					NV_PRINTK(err, cli, "fail reserve\n");
-				drm_gem_object_put(gem);
 				break;
 			}
 		}
@@ -536,7 +526,6 @@ retry:
 			struct nouveau_vma *vma = nouveau_vma_find(nvbo, vmm);
 			if (!vma) {
 				NV_PRINTK(err, cli, "vma not found!\n");
-				drm_gem_object_put(gem);
 				ret = -EINVAL;
 				break;
 			}
