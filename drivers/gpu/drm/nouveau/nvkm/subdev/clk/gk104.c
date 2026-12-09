@@ -453,7 +453,7 @@ gk104_clk_prog(struct nvkm_clk *base)
 		{ 0x007f, gk104_clk_prog_1_0 }, /* select div mode */
 		{ 0xff80, gk104_clk_prog_1_1 },
 		{ 0x00ff, gk104_clk_prog_2   }, /* (maybe) program pll */
-		{ 0xff80, gk104_clk_prog_3   }, /* final divider */
+		{ 0xffff, gk104_clk_prog_3   }, /* final divider */
 		{ 0x007f, gk104_clk_prog_4_0 }, /* (maybe) select pll mode */
 		{ 0xff80, gk104_clk_prog_4_1 },
 	};
