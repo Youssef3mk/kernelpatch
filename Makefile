@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
 VERSION = 7
 PATCHLEVEL = 2
-SUBLEVEL = 18
+SUBLEVEL = 20
 EXTRAVERSION =
 NAME = Baby Opossum Posse
 

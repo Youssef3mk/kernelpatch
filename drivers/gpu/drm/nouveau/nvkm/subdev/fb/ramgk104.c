@@ -257,6 +257,7 @@ gk104_ram_calc_gddr5(struct gk104_ram *ram, u32 freq)
 	int mv = !next->bios.ramcfg_11_02_04;
 	u32 mask, data;
 
+	ram_wait_vblank(fuc);
 	ram_mask(fuc, 0x10f808, 0x40000000, 0x40000000);
 	ram_block(fuc);
 
@@ -708,6 +709,7 @@ gk104_ram_calc_sddr3(struct gk104_ram *ram, u32 freq)
 	int mv = !next->bios.ramcfg_11_02_04;
 	u32 mask, data;
 
+	ram_wait_vblank(fuc);
 	ram_mask(fuc, 0x10f808, 0x40000000, 0x40000000);
 	ram_block(fuc);
 
