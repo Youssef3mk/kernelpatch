@@ -132,7 +132,24 @@ nvkm_memx_wait_vblank(struct nvkm_memx *memx)
 	u32 heads, x, y, px = 0;
 	int i, head_sync;
 
-	if (device->chipset < 0xd0) {
+	if (device->chipset >= 0xd0) {
+		heads = nvkm_rd32(device, 0x612004) & 0x0000000f;
+		for (i = 0; i < 4; i++) {
+			u32 hoff = i * 0x300;
+			u32 timing = nvkm_rd32(device, 0x640414 + hoff);
+
+			if (!(heads & BIT(i)) ||
+			    !nvkm_rd32(device, 0x640450 + hoff))
+				continue;
+
+			x = timing & 0xffff;
+			y = timing >> 16;
+			if (x && y && x * y > px) {
+				px = x * y;
+				head_sync = i;
+			}
+		}
+	} else {
 		heads = nvkm_rd32(device, 0x610050);
 		for (i = 0; i < 2; i++) {
 			/* Heuristic: sync to head with biggest resolution */
