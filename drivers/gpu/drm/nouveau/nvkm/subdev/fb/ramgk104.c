@@ -258,7 +258,6 @@ gk104_ram_calc_gddr5(struct gk104_ram *ram, u32 freq)
 	u32 mask, data;
 
 	ram_mask(fuc, 0x10f808, 0x40000000, 0x40000000);
-	ram_wait_vblank(fuc);
 	ram_block(fuc);
 
 	if (ram->base.fb->subdev.device->disp)
@@ -710,7 +709,6 @@ gk104_ram_calc_sddr3(struct gk104_ram *ram, u32 freq)
 	u32 mask, data;
 
 	ram_mask(fuc, 0x10f808, 0x40000000, 0x40000000);
-	ram_wait_vblank(fuc);
 	ram_block(fuc);
 
 	if (ram->base.fb->subdev.device->disp)
