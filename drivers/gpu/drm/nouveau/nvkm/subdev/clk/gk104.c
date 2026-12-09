@@ -310,9 +310,12 @@ calc_clk(struct gk104_clk *clk,
 	}
 
 	/* select the method which gets closest to target freq */
-	info->dsrc = src0;
-	info->ddiv = div0 ? 0x80000000 | div0 : 0;
 	if (abs((int)freq - clk0) <= abs((int)freq - clk1)) {
+		info->dsrc = src0;
+		if (div0) {
+			info->ddiv |= 0x80000000;
+			info->ddiv |= div0;
+		}
 		if (div1D) {
 			info->mdiv |= 0x80000000;
 			info->mdiv |= div1D;
@@ -325,6 +328,7 @@ calc_clk(struct gk104_clk *clk,
 			info->mdiv |= div1P << 8;
 		}
 		info->ssel = (1 << idx);
+		info->dsrc = 0x40000100;
 		info->freq = clk1;
 	}
 
@@ -354,11 +358,10 @@ gk104_clk_prog_0(struct gk104_clk *clk, int idx)
 {
 	struct gk104_clk_info *info = &clk->eng[idx];
 	struct nvkm_device *device = clk->base.subdev.device;
-
-	/* Keep the divider route ready while a PLL is reprogrammed or selected. */
-	nvkm_mask(device, 0x1371d0 + (idx * 0x04), 0x8000003f, info->ddiv);
-	/* Preserve undocumented source bits used by board-specific clock routes. */
-	nvkm_mask(device, 0x137160 + (idx * 0x04), 0x80030103, info->dsrc);
+	if (!info->ssel) {
+		nvkm_mask(device, 0x1371d0 + (idx * 0x04), 0x8000003f, info->ddiv);
+		nvkm_wr32(device, 0x137160 + (idx * 0x04), info->dsrc);
+	}
 }
 
 static void
@@ -449,7 +452,7 @@ gk104_clk_prog(struct nvkm_clk *base)
 		u32 mask;
 		void (*exec)(struct gk104_clk *, int);
 	} stage[] = {
-		{ 0xff87, gk104_clk_prog_0   }, /* div programming */
+		{ 0x007f, gk104_clk_prog_0   }, /* div programming */
 		{ 0x007f, gk104_clk_prog_1_0 }, /* select div mode */
 		{ 0xff80, gk104_clk_prog_1_1 },
 		{ 0x00ff, gk104_clk_prog_2   }, /* (maybe) program pll */
