@@ -1628,9 +1628,9 @@ nve4_chipset = {
 	.dma      = { 0x00000001, gf119_dma_new },
 	.fifo     = { 0x00000001, gk104_fifo_new },
 	.gr       = { 0x00000001, gk104_gr_new },
-	.mspdec   = { 0x00000001, gk104_mspdec_new },
-	.msppp    = { 0x00000001, gf100_msppp_new },
-	.msvld    = { 0x00000001, gk104_msvld_new },
+	.mspdec   = { 0x00000001, nve4_mspdec_new },
+	.msppp    = { 0x00000001, gk104_msppp_new },
+	.msvld    = { 0x00000001, nve4_msvld_new },
 	.sw       = { 0x00000001, gf100_sw_new },
 };
 
