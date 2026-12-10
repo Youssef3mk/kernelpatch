@@ -439,8 +439,9 @@ gf100_ddr3_build_script(const struct fexec_ddr3_input *in,
 	new_614 = in->ramcfg_10_02_01 ? (in->cur_614 | 0x00000100U) : (in->cur_614 & ~0x00000100U);
 	new_610 = in->ramcfg_10_02_02 ? (in->cur_610 | 0x00000100U) : (in->cur_610 & ~0x00000100U);
 	old_c00 = gf119_disp ? in->cur_61c140 : in->cur_c00;
+	/* RMW only: NVIDIA 390.157 on GF106M writes 0x100c00 = 0x04000124 on
+	 * 324 -> 900 (0x90000 is NOT forced; GF108 boards already carry it). */
 	new_c00 = (old_c00 & ~0x08000000U) |
-		  ((in->chipset < 0xd0) ? 0x00090000U : 0x00000000U) |
 		  (in->ramcfg_10_02_01 ? 0x08000000U : 0x00000000U);
 	if (in->ramcfg_timing != 0xff && in->timing_10_24 != 0xff) {
 		u32 t24 = in->timing_10_24 & 0x07U;
@@ -547,7 +548,8 @@ gf100_ddr3_build_script(const struct fexec_ddr3_input *in,
 				   ((u32)in->ramcfg_10_09_f0 << 20) |
 				   ((u32)in->ramcfg_10_03_0f << 16) |
 				   (u32)in->ramcfg_10_09_0f;
-			fexec_wr32(s, 0x10f668, r668);
+			if (r668 != in->cur_668)
+				fexec_wr32(s, 0x10f668, r668);
 		}
 		fexec_wr32(s, 0x10f824, (in->cur_824 & 0xffff0000U) | 0x79e7U);
 		fexec_nsec(s, 13520);
@@ -664,7 +666,9 @@ gf100_ddr3_build_script(const struct fexec_ddr3_input *in,
 		fexec_wr32(s, 0x10f910, 0x00002000);
 		fexec_wr32(s, 0x10f914, 0x00002000);
 		fexec_wr32(s, 0x10f658, 0x00000000);
-		if (in->en_668)
+		/* NVIDIA 390.157 never clears 0x10f668[31] on GF106 (L702X trace);
+		 * keep the GF119 mid-band behaviour only. */
+		if (in->en_668 && in->chipset >= 0xd0)
 			fexec_wr32(s, 0x10f668, in->cur_668 & ~0x80000000U);
 		/* Clear bit 1 of every nibble (0x22222222) in per-partition FBPA
 		 * line registers 0x11x620/628/630 above 750 MHz, and set it for
@@ -709,7 +713,8 @@ gf100_ddr3_build_script(const struct fexec_ddr3_input *in,
 				   ((u32)in->ramcfg_10_09_f0 << 20) |
 				   ((u32)in->ramcfg_10_03_0f << 16) |
 				   (u32)in->ramcfg_10_09_0f;
-			fexec_wr32(s, 0x10f668, r668);
+			if (r668 != in->cur_668)
+				fexec_wr32(s, 0x10f668, r668);
 		}
 		fexec_wr32(s, 0x10f910, 0x00000000);
 		fexec_wr32(s, 0x10f914, 0x00000000);
@@ -1328,6 +1333,7 @@ gf100_ram_fexec_run(struct gf100_ram *ram, const u32 *dmem_script,
 static bool fexec_boot_phy_valid;
 static struct gf100_ddr3_phy fexec_boot_phy;
 static u32 fexec_boot_f658;
+static u32 fexec_boot_668;
 
 static void
 gf100_ddr3_phy_unpack(struct nvkm_bios *bios, u32 rammap_data, u8 hdr,
@@ -1589,7 +1595,7 @@ gf100_ram_calc_ddr3_step(struct gf100_ram *ram, u32 freq, bool from_cold_bypass)
 	in->cur_610 = nvkm_rd32(device, fbpa_base + 0x610);
 	in->cur_614 = nvkm_rd32(device, fbpa_base + 0x614);
 	in->cur_668 = nvkm_rd32(device, fbpa_base + 0x668);
-	in->en_668 = ((in->cur_668 & 0x80000000U) != 0) ||
+	in->en_668 = ((fexec_boot_668 & 0x80000000U) != 0) ||
 		     (lo135_09 != lo_09) || (lo135_b3 != lo_b3);
 	in->cur_808 = nvkm_rd32(device, fbpa_base + 0x808);
 	in->cur_824 = nvkm_rd32(device, fbpa_base + 0x824);
@@ -1691,6 +1697,7 @@ gf100_ram_calc_ddr3(struct gf100_ram *ram, u32 freq)
 		fexec_boot_phy.r440 = nvkm_rd32(device, fbpa_base + 0x440);
 		fexec_boot_phy.r444 = nvkm_rd32(device, fbpa_base + 0x444);
 		fexec_boot_f658     = nvkm_rd32(device, fbpa_base + 0x658);
+		fexec_boot_668      = nvkm_rd32(device, fbpa_base + 0x668);
 		fexec_boot_phy_valid = true;
 	}
 

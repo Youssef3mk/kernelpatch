@@ -130,27 +130,9 @@ nvkm_memx_wait_vblank(struct nvkm_memx *memx)
 	struct nvkm_subdev *subdev = &memx->pmu->subdev;
 	struct nvkm_device *device = subdev->device;
 	u32 heads, x, y, px = 0;
-	int i, head_sync = -1;
+	int i, head_sync;
 
-	if (device->chipset >= 0xd0) {
-		if (!device->disp)
-			return;
-		heads = nvkm_rd32(device, 0x612004) & 0x0000000f;
-		for (i = 0; i < 4; i++) {
-			u32 hoff = i * 0x300;
-			u32 hz, vtotal, vblanks;
-
-			if (!(heads & (1U << i)))
-				continue;
-			hz = nvkm_rd32(device, 0x640450 + hoff);
-			vtotal = (nvkm_rd32(device, 0x640414 + hoff) >> 16) & 0xffff;
-			vblanks = (nvkm_rd32(device, 0x640420 + hoff) >> 16) & 0xffff;
-			if (hz && vtotal && vblanks && vblanks < vtotal) {
-				head_sync = i;
-				break;
-			}
-		}
-	} else {
+	if (device->chipset < 0xd0) {
 		heads = nvkm_rd32(device, 0x610050);
 		for (i = 0; i < 2; i++) {
 			/* Heuristic: sync to head with biggest resolution */
@@ -166,7 +148,7 @@ nvkm_memx_wait_vblank(struct nvkm_memx *memx)
 		}
 	}
 
-	if (head_sync < 0) {
+	if (px == 0) {
 		nvkm_debug(subdev, "WAIT VBLANK !NO ACTIVE HEAD\n");
 		return;
 	}

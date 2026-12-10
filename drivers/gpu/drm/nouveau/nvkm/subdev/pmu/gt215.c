@@ -188,9 +188,8 @@ gt215_pmu_recv(struct nvkm_pmu *pmu)
 	}
 
 	/* read the packet */
-	nvkm_wr32(device, 0x10a1c0,
-		  (device->card_type == NV_C0 ? 0x01000000 : 0x02000000) |
-		  (((addr & 0x07) << 4) + pmu->recv.base));
+	nvkm_wr32(device, 0x10a1c0, 0x02000000 | (((addr & 0x07) << 4) +
+				pmu->recv.base));
 	process = nvkm_rd32(device, 0x10a1c4);
 	message = nvkm_rd32(device, 0x10a1c4);
 	data0   = nvkm_rd32(device, 0x10a1c4);
