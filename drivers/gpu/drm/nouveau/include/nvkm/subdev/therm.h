@@ -50,6 +50,7 @@ struct nvkm_therm_clkgate_init {
 	u32 addr;
 	u8  count;
 	u32 data;
+	u32 mask; /* Zero means a full write. */
 };
 
 struct nvkm_therm_clkgate_pack {

@@ -41,12 +41,16 @@ gf100_clkgate_init(struct nvkm_therm *therm,
 		next = init->addr + init->count * 8;
 		addr = init->addr;
 
-		nvkm_trace(&therm->subdev, "{ 0x%06x, %d, 0x%08x }\n",
-			   init->addr, init->count, init->data);
+		nvkm_trace(&therm->subdev,
+			   "{ 0x%06x, %d, 0x%08x, 0x%08x }\n",
+			   init->addr, init->count, init->data, init->mask);
 		while (addr < next) {
 			nvkm_trace(&therm->subdev, "\t0x%06x = 0x%08x\n",
 				   addr, init->data);
-			nvkm_wr32(device, addr, init->data);
+			if (init->mask)
+				nvkm_mask(device, addr, init->mask, init->data);
+			else
+				nvkm_wr32(device, addr, init->data);
 			addr += 8;
 		}
 	}

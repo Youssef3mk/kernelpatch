@@ -353,6 +353,33 @@ gk104_clkgate_blcg_init_pxbar_0[] = {
 	{}
 };
 
+static const struct nvkm_therm_clkgate_init
+gk104_clkgate_slcg_init[] = {
+	{ 0x1be018, 1, 0x000001ff },
+	{ 0x1bc018, 1, 0x000001ff },
+	{ 0x1b8018, 1, 0x000001ff },
+	{ 0x1b4124, 1, 0x00000000 },
+	{ 0x4041f4, 1, 0x00000000, 0x0001fffe },
+	{ 0x409894, 1, 0x00000000, 0x0000007e },
+	{ 0x406004, 1, 0x00000000, 0x0001fffe },
+	{ 0x407004, 1, 0x00000000, 0x0000007e },
+	{ 0x41a894, 1, 0x00000000, 0x0000007e },
+	{ 0x418504, 1, 0x00000000, 0x0000001e },
+	{ 0x41860c, 1, 0x00000000, 0x0000001e },
+	{ 0x41868c, 1, 0x00000000, 0x0000001e },
+	{ 0x41882c, 1, 0x00000000, 0x00000ffe },
+	{ 0x418974, 1, 0x00000000, 0x0001fffe },
+	{ 0x419cd8, 1, 0x00000000, 0x001ffffe },
+	{ 0x419ce0, 1, 0x00000000, 0x001ffffe },
+	{ 0x419c74, 1, 0x00000000, 0x0000001e },
+	{ 0x419fd4, 1, 0x00004a4a, 0x0003fffe },
+	{ 0x419fdc, 1, 0x00000014, 0xfffffffe },
+	{ 0x419fe4, 1, 0x00000000, 0x0000000e },
+	{ 0x419ff4, 1, 0x00001724, 0x00003ffe },
+	{ 0x41be2c, 1, 0x00000000, 0x0000001e },
+	{}
+};
+
 static const struct nvkm_therm_clkgate_pack
 gk104_clkgate_pack[] = {
 	{ gk104_clkgate_blcg_init_main_0 },
@@ -380,6 +407,7 @@ gk104_clkgate_pack[] = {
 	{ gk104_clkgate_blcg_init_rop_0 },
 	{ gk104_clkgate_blcg_init_rop_crop_0 },
 	{ gk104_clkgate_blcg_init_pxbar_0 },
+	{ gk104_clkgate_slcg_init },
 	{}
 };
 
