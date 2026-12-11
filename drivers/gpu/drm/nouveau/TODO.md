@@ -16,9 +16,9 @@
   faulting and have no corresponding write in this trace.
 - The runtime trace also showed GR SLCG auxiliary writes
   `0x13c810 = 0x10a40000` and `0x13c814 = 0xff053977`, now added to the source.
-- The trace comparison found no write to `0x419fc4`, `0x419fc8`, `0x419fcc`,
-  or `0x13cc0c`; leave them unchanged until another trace establishes their
-  runtime behavior.
+- For the trace-only hardware test, 29 table entries with no write in this
+  capture were removed, including all 21 masked entries. The remaining 183
+  expanded table addresses all have trace writes with matching values.
 - The repeated `0x100c10` fault is from the existing
   `gf100_fb_sysmem_flush_page_init()` path, not a BLCG/SLCG table entry;
   investigate separately.
@@ -36,5 +36,8 @@
   PCIe link speed, temperature, and fan speed.
 - [ ] Investigate the remaining 12.2–15 W draw at the lowest state and identify
   which clocks, link state, or workload account for the variation.
+- [ ] Test the trace-only BLCG/SLCG tables for stability, power, and Nouveau
+  warnings; the removed entries may belong to paths not exercised in this
+  capture.
 - [ ] Verify GK104 thermal downclock and fan response at the VBIOS thresholds;
   distinguish Nouveau software actions from hardware thermal safeguards.
