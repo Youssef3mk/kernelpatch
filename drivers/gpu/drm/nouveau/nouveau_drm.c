@@ -615,13 +615,8 @@ nouveau_hw_busy_arm_locked(struct nouveau_drm *drm, struct nvkm_device *device)
 
 	/* Slots 1..4: per-engine busy cycle counters (mode 2 = BUSY) */
 	for (i = 0; i < 4; i++) {
-		u32 mask = nouveau_ppwr_engine_masks[i];
-
-		if (i == 3 && device->chipset == 0xe4)
-			mask = 0x00380000; /* GK104 RM includes CE2 in the CE map. */
-
 		nvkm_wr32(device, NOUVEAU_PPWR_IDLE_MASK(i + 1),
-			  mask);
+			  nouveau_ppwr_engine_masks[i]);
 		ctrl = nvkm_rd32(device, NOUVEAU_PPWR_IDLE_CTRL(i + 1));
 		nvkm_wr32(device, NOUVEAU_PPWR_IDLE_CTRL(i + 1),
 			  (ctrl & ~0x3U) | 0x2U);
@@ -631,7 +626,7 @@ nouveau_hw_busy_arm_locked(struct nouveau_drm *drm, struct nvkm_device *device)
 	memset(drm->hw_busy_last_pct, 0, sizeof(drm->hw_busy_last_pct));
 }
 
-static int
+static void
 nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
 {
 	struct drm_device *dev = drm->dev;
@@ -639,25 +634,21 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
 	unsigned long flags;
 	u64 now_ns;
 	u32 ref, cnt[4], delta_ref;
-	int i, rpm, ret = -EAGAIN;
+	int i;
 
 	memset(out_pct, 0, 4);
 	if (device->card_type < NV_C0 || !device->pmu)
-		return -EOPNOTSUPP;
+		return;
 	if (pm_runtime_suspended(dev->dev))
-		return -EAGAIN;
-	rpm = pm_runtime_get_if_in_use(dev->dev);
-	if (!rpm)
-		return -EAGAIN;
-	if (!nvkm_mc_enabled(device, NVKM_SUBDEV_PMU, 0)) {
-		ret = -EIO;
-		goto out_rpm;
-	}
+		return;
+	if (!nvkm_mc_enabled(device, NVKM_SUBDEV_PMU, 0))
+		return;
 
 	spin_lock_irqsave(&drm->hw_busy_lock, flags);
 	if ((nvkm_rd32(device, NOUVEAU_PPWR_IDLE_CTRL(0)) & 0x3U) != 0x3U) {
 		nouveau_hw_busy_arm_locked(drm, device);
-		goto out_unlock;
+		spin_unlock_irqrestore(&drm->hw_busy_lock, flags);
+		return;
 	}
 
 	now_ns = ktime_get_mono_fast_ns();
@@ -676,10 +667,10 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
 			drm->hw_busy_last_cnt[i] = cnt[i];
 		memset(drm->hw_busy_last_pct, 0, sizeof(drm->hw_busy_last_pct));
 		drm->hw_busy_primed = true;
-		goto out_unlock;
+		spin_unlock_irqrestore(&drm->hw_busy_lock, flags);
+		return;
 	}
 
-	ret = 0;
 	delta_ref = (ref - drm->hw_busy_last_ref) & 0x7fffffffU;
 	if (delta_ref >= 50000U) {
 		bool reset = false;
@@ -696,7 +687,6 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
 			memset(drm->hw_busy_last_pct, 0, sizeof(drm->hw_busy_last_pct));
 			for (i = 0; i < 4; i++)
 				drm->hw_busy_last_cnt[i] = cnt[i];
-			ret = -EAGAIN;
 		} else {
 			for (i = 0; i < 4; i++) {
 				u32 delta_cnt = (cnt[i] - drm->hw_busy_last_cnt[i]) & 0x7fffffffU;
@@ -710,14 +700,7 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
 		drm->hw_busy_last_ns = now_ns;
 	}
 	memcpy(out_pct, drm->hw_busy_last_pct, 4);
-out_unlock:
 	spin_unlock_irqrestore(&drm->hw_busy_lock, flags);
-out_rpm:
-	if (rpm > 0) {
-		pm_runtime_mark_last_busy(dev->dev);
-		pm_runtime_put_autosuspend(dev->dev);
-	}
-	return ret;
 }
 
 static ssize_t
@@ -725,11 +708,9 @@ gpu_busy_percent_show(struct device *dev, struct device_attribute *attr, char *b
 {
 	struct nouveau_drm *drm = dev_get_drvdata(dev);
 	u8 pct[4], peak = 0;
-	int i, ret;
+	int i;
 
-	ret = nouveau_hw_busy_sample(drm, pct);
-	if (ret)
-		return ret;
+	nouveau_hw_busy_sample(drm, pct);
 	for (i = 0; i < 4; i++) {
 		if (pct[i] > peak)
 			peak = pct[i];
@@ -743,56 +724,12 @@ gpu_busy_detail_show(struct device *dev, struct device_attribute *attr, char *bu
 {
 	struct nouveau_drm *drm = dev_get_drvdata(dev);
 	u8 pct[4];
-	int ret;
 
-	ret = nouveau_hw_busy_sample(drm, pct);
-	if (ret)
-		return ret;
+	nouveau_hw_busy_sample(drm, pct);
 	return sysfs_emit(buf, "gr:%u fb:%u vdec:%u ce:%u\n",
 			  pct[0], pct[1], pct[2], pct[3]);
 }
 static DEVICE_ATTR_RO(gpu_busy_detail);
-
-static ssize_t
-gpu_busy_signals_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	static const char * const name[] = {
-		"ref", "gr", "fb", "vdec", "ce",
-	};
-	struct nouveau_drm *drm = dev_get_drvdata(dev);
-	struct nvkm_device *device = nvxx_device(drm);
-	unsigned long flags;
-	int i, len = 0, rpm, ret;
-
-	if (device->card_type < NV_C0 || !device->pmu)
-		return -EOPNOTSUPP;
-	rpm = pm_runtime_get_if_in_use(dev);
-	if (!rpm)
-		return -EAGAIN;
-	if (!nvkm_mc_enabled(device, NVKM_SUBDEV_PMU, 0)) {
-		ret = -EIO;
-		goto out;
-	}
-
-	spin_lock_irqsave(&drm->hw_busy_lock, flags);
-	for (i = 0; i < ARRAY_SIZE(name); i++) {
-		len += sysfs_emit_at(buf, len,
-				     "%s mask=0x%08x ctrl=0x%08x count=0x%08x\n",
-				     name[i],
-				     nvkm_rd32(device, NOUVEAU_PPWR_IDLE_MASK(i)),
-				     nvkm_rd32(device, NOUVEAU_PPWR_IDLE_CTRL(i)),
-				     nvkm_rd32(device, NOUVEAU_PPWR_IDLE_COUNT(i)));
-	}
-	spin_unlock_irqrestore(&drm->hw_busy_lock, flags);
-	ret = len;
-out:
-	if (rpm > 0) {
-		pm_runtime_mark_last_busy(dev);
-		pm_runtime_put_autosuspend(dev);
-	}
-	return ret;
-}
-static DEVICE_ATTR_RO(gpu_busy_signals);
 
 static ssize_t
 mem_info_vram_total_show(struct device *dev, struct device_attribute *attr, char *buf)
@@ -819,7 +756,6 @@ static DEVICE_ATTR_RO(mem_info_vram_used);
 static struct attribute *nouveau_telemetry_full_attrs[] = {
 	&dev_attr_gpu_busy_percent.attr,
 	&dev_attr_gpu_busy_detail.attr,
-	&dev_attr_gpu_busy_signals.attr,
 	&dev_attr_mem_info_vram_total.attr,
 	&dev_attr_mem_info_vram_used.attr,
 	NULL,
