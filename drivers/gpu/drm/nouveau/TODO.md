@@ -10,11 +10,9 @@
   RM records except the three masked accesses omitted after K3100M faults:
   `0x1b4124`, `0x17ea98`, and `0x10f280`.
 - The adjacent direct-write SLCG block has 108 decoded RM records. The current
-  source includes all 100 non-faulting records; it omits eight
-  addresses in faulting pairs/groups: `0x13cbe8`/`0x13cbec`,
-  `0x13cc08`/`0x13cc0c`, and `0x419fc0`..`0x419fcc`. The first pair was
-  observed faulting at `0x13cbe8`; the latter groups faulted at
-  `0x13cc08` and `0x419fc0` on the K3100M.
+  source omits only the three exact addresses reported faulting:
+  `0x13cbe8`, `0x13cc08`, and `0x419fc0`. Their companion writes remain enabled
+  because they were not individually reported faulting.
 - The repeated `0x100c10` fault is from the existing
   `gf100_fb_sysmem_flush_page_init()` path, not a BLCG/SLCG table entry;
   investigate separately.
