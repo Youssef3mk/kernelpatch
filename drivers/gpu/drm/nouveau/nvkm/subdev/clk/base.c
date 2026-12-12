@@ -338,19 +338,17 @@ nvkm_clk_fermi_prog(struct nvkm_clk *clk, struct nvkm_pstate *pstate,
 				clk->fermi_prog_mask = ~0U;
 				ret = clk->func->prog(clk);
 			}
-			if (up && !ret && mret >= 0)
+			if (up && mret >= 0)
 				mret = nvkm_clk_mem_prog(subdev, ram, khz);
 			clk->func->tidy(clk);
 		} else {
 			/* GF100..GF116, GF119: Memory outside XBAR2CLK. */
 			clk->fermi_prog_mask = up ? ~(u32)BIT(2) : (u32)BIT(2);
 			ret = clk->func->prog(clk);
-			if (!ret) {
-				mret = nvkm_clk_mem_prog(subdev, ram, khz);
-				if (mret >= 0) {
-					clk->fermi_prog_mask = up ? (u32)BIT(2) : ~(u32)BIT(2);
-					ret = clk->func->prog(clk);
-				}
+			mret = nvkm_clk_mem_prog(subdev, ram, khz);
+			if (mret >= 0) {
+				clk->fermi_prog_mask = up ? (u32)BIT(2) : ~(u32)BIT(2);
+				ret |= clk->func->prog(clk);
 			}
 			clk->fermi_prog_mask = ~0U;
 			clk->func->tidy(clk);

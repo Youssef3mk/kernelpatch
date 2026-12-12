@@ -78,7 +78,7 @@ nvbios_vpstate_entry(struct nvkm_bios *b, struct nvbios_vpstate_header *h,
 {
 	u32 offset;
 
-	if (!e || !h || idx >= h->ecount)
+	if (!e || !h || idx > h->ecount)
 		return -EINVAL;
 
 	offset = h->offset + h->hlen + idx * (h->elen + (h->slen * h->scount));

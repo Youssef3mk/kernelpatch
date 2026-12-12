@@ -68,7 +68,7 @@ read_pll(struct gk104_clk *clk, u32 pll)
 	u32 sclk;
 	u16 fN = 0xf000;
 
-	if (!(ctrl & 0x00000001) || !M)
+	if (!(ctrl & 0x00000001))
 		return 0;
 
 	switch (pll) {
@@ -309,9 +309,6 @@ calc_clk(struct gk104_clk *clk,
 		clk1 = calc_div(clk, idx, clk1, freq, &div1P);
 	}
 
-	if (!clk0 && !clk1)
-		return -EINVAL;
-
 	/* select the method which gets closest to target freq */
 	if (abs((int)freq - clk0) <= abs((int)freq - clk1)) {
 		info->dsrc = src0;
@@ -356,7 +353,7 @@ gk104_clk_calc(struct nvkm_clk *base, struct nvkm_cstate *cstate)
 	return 0;
 }
 
-static int
+static void
 gk104_clk_prog_0(struct gk104_clk *clk, int idx)
 {
 	struct gk104_clk_info *info = &clk->eng[idx];
@@ -365,34 +362,27 @@ gk104_clk_prog_0(struct gk104_clk *clk, int idx)
 		nvkm_mask(device, 0x1371d0 + (idx * 0x04), 0x8000003f, info->ddiv);
 		nvkm_wr32(device, 0x137160 + (idx * 0x04), info->dsrc);
 	}
-	return 0;
 }
 
-static int
+static void
 gk104_clk_prog_1_0(struct gk104_clk *clk, int idx)
 {
 	struct nvkm_device *device = clk->base.subdev.device;
 	nvkm_mask(device, 0x137100, (1 << idx), 0x00000000);
-	if (nvkm_msec(device, 2000,
+	nvkm_msec(device, 2000,
 		if (!(nvkm_rd32(device, 0x137100) & (1 << idx)))
 			break;
-	) < 0) {
-		nvkm_error(&clk->base.subdev, "failed to switch clock %d to divider\n",
-			   idx);
-		return -ETIMEDOUT;
-	}
-	return 0;
+	);
 }
 
-static int
+static void
 gk104_clk_prog_1_1(struct gk104_clk *clk, int idx)
 {
 	struct nvkm_device *device = clk->base.subdev.device;
 	nvkm_mask(device, 0x137160 + (idx * 0x04), 0x00000100, 0x00000000);
-	return 0;
 }
 
-static int
+static void
 gk104_clk_prog_2(struct gk104_clk *clk, int idx)
 {
 	struct gk104_clk_info *info = &clk->eng[idx];
@@ -406,23 +396,18 @@ gk104_clk_prog_2(struct gk104_clk *clk, int idx)
 
 		/* Test PLL lock */
 		nvkm_mask(device, addr + 0x00, 0x00000010, 0x00000000);
-		if (nvkm_msec(device, 2000,
+		nvkm_msec(device, 2000,
 			if (nvkm_rd32(device, addr + 0x00) & 0x00020000)
 				break;
-		) < 0) {
-			nvkm_mask(device, addr + 0x00, 0x00000010, 0x00000010);
-			nvkm_error(&clk->base.subdev, "PLL %d failed to lock\n", idx);
-			return -ETIMEDOUT;
-		}
+		);
 		nvkm_mask(device, addr + 0x00, 0x00000010, 0x00000010);
 
 		/* Enable sync mode */
 		nvkm_mask(device, addr + 0x00, 0x00000004, 0x00000004);
 	}
-	return 0;
 }
 
-static int
+static void
 gk104_clk_prog_3(struct gk104_clk *clk, int idx)
 {
 	struct gk104_clk_info *info = &clk->eng[idx];
@@ -431,30 +416,24 @@ gk104_clk_prog_3(struct gk104_clk *clk, int idx)
 		nvkm_mask(device, 0x137250 + (idx * 0x04), 0x00003f00, info->mdiv);
 	else
 		nvkm_mask(device, 0x137250 + (idx * 0x04), 0x0000003f, info->mdiv);
-	return 0;
 }
 
-static int
+static void
 gk104_clk_prog_4_0(struct gk104_clk *clk, int idx)
 {
 	struct gk104_clk_info *info = &clk->eng[idx];
 	struct nvkm_device *device = clk->base.subdev.device;
 	if (info->ssel) {
 		nvkm_mask(device, 0x137100, (1 << idx), info->ssel);
-		if (nvkm_msec(device, 2000,
+		nvkm_msec(device, 2000,
 			u32 tmp = nvkm_rd32(device, 0x137100) & (1 << idx);
 			if (tmp == info->ssel)
 				break;
-		) < 0) {
-			nvkm_error(&clk->base.subdev, "failed to switch clock %d to PLL\n",
-				   idx);
-			return -ETIMEDOUT;
-		}
+		);
 	}
-	return 0;
 }
 
-static int
+static void
 gk104_clk_prog_4_1(struct gk104_clk *clk, int idx)
 {
 	struct gk104_clk_info *info = &clk->eng[idx];
@@ -463,17 +442,15 @@ gk104_clk_prog_4_1(struct gk104_clk *clk, int idx)
 		nvkm_mask(device, 0x137160 + (idx * 0x04), 0x40000000, 0x40000000);
 		nvkm_mask(device, 0x137160 + (idx * 0x04), 0x00000100, 0x00000100);
 	}
-	return 0;
 }
 
 static int
 gk104_clk_prog(struct nvkm_clk *base)
 {
 	struct gk104_clk *clk = gk104_clk(base);
-	u32 mask = base->fermi_prog_mask ? base->fermi_prog_mask : ~0U;
 	struct {
 		u32 mask;
-		int (*exec)(struct gk104_clk *, int);
+		void (*exec)(struct gk104_clk *, int);
 	} stage[] = {
 		{ 0x007f, gk104_clk_prog_0   }, /* div programming */
 		{ 0x007f, gk104_clk_prog_1_0 }, /* select div mode */
@@ -483,19 +460,15 @@ gk104_clk_prog(struct nvkm_clk *base)
 		{ 0x007f, gk104_clk_prog_4_0 }, /* (maybe) select pll mode */
 		{ 0xff80, gk104_clk_prog_4_1 },
 	};
-	int i, j, ret;
+	int i, j;
 
 	for (i = 0; i < ARRAY_SIZE(stage); i++) {
 		for (j = 0; j < ARRAY_SIZE(clk->eng); j++) {
 			if (!(stage[i].mask & (1 << j)))
 				continue;
-			if (!(mask & BIT(j)))
-				continue;
 			if (!clk->eng[j].freq)
 				continue;
-			ret = stage[i].exec(clk, j);
-			if (ret)
-				return ret;
+			stage[i].exec(clk, j);
 		}
 	}
 
