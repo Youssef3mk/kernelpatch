@@ -45,6 +45,9 @@ gk104_volt_get(struct nvkm_volt *base)
 	div  = nvkm_rd32(device, 0x20340);
 	duty = nvkm_rd32(device, 0x20344);
 
+	if (!div || !bios->pwm_range)
+		return -EINVAL;
+
 	return bios->base + bios->pwm_range * duty / div;
 }
 
@@ -55,8 +58,14 @@ gk104_volt_set(struct nvkm_volt *base, u32 uv)
 	struct nvkm_device *device = base->subdev.device;
 	u32 div, duty;
 
+	if (!bios->pwm_freq || !bios->pwm_range || uv < bios->base ||
+	    uv - bios->base > bios->pwm_range)
+		return -EINVAL;
+
 	/* the blob uses this crystal frequency, let's use it too. */
 	div = 27648000 / bios->pwm_freq;
+	if (!div)
+		return -EINVAL;
 	duty = DIV_ROUND_UP((uv - bios->base) * div, bios->pwm_range);
 
 	nvkm_wr32(device, 0x20340, div);
