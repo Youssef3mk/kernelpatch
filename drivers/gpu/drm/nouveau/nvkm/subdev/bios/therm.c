@@ -25,6 +25,51 @@
 #include <subdev/bios/bit.h>
 #include <subdev/bios/therm.h>
 
+int
+nvbios_therm_policy_temp(struct nvkm_bios *bios)
+{
+	struct bit_entry bit_P;
+	u32 table, entries, end;
+	u8 header, length, count;
+
+	if (bit_entry(bios, 'P', &bit_P) || bit_P.version != 2 ||
+	    bit_P.length < 0x54)
+		return -ENOENT;
+
+	table = nvbios_rd32(bios, bit_P.offset + 0x50);
+	if (!table || table > bios->size || bios->size - table < 4)
+		return -ENOENT;
+
+	if (nvbios_rd08(bios, table) != 0x10)
+		return -EOPNOTSUPP;
+	header = nvbios_rd08(bios, table + 1);
+	length = nvbios_rd08(bios, table + 2);
+	count = nvbios_rd08(bios, table + 3);
+	if (header < 4 || length < 4 || !count ||
+	    header > bios->size - table)
+		return -EINVAL;
+
+	entries = table + header;
+	if ((u32)count * length > bios->size - entries)
+		return -EINVAL;
+	end = entries + (u32)count * length;
+
+	for (table = entries; table < end; table += length) {
+		u16 t0;
+		int temp;
+
+		if (!nvbios_rd08(bios, table))
+			continue;
+		t0 = nvbios_rd16(bios, table + 2);
+		temp = t0 / 32;
+		if (temp < 30 || temp > U8_MAX)
+			return -ERANGE;
+		return temp;
+	}
+
+	return -ENOENT;
+}
+
 static u32
 therm_table(struct nvkm_bios *bios, u8 *ver, u8 *hdr, u8 *len, u8 *cnt)
 {
