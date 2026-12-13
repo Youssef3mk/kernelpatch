@@ -36,9 +36,6 @@
 
 #include <core/option.h>
 
-#define K3100M_IDLE_CORE_KHZ 131000
-#define K3100M_IDLE_GPC_KHZ  (K3100M_IDLE_CORE_KHZ * 2)
-
 /******************************************************************************
  * misc
  *****************************************************************************/
@@ -1024,59 +1021,6 @@ nvkm_clk = {
 	.fini = nvkm_clk_fini,
 };
 
-static void
-nvkm_clk_k3100m_idle(struct nvkm_clk *clk)
-{
-	struct nvkm_device *device = clk->subdev.device;
-	struct nvkm_pstate *pstate, *lowest = NULL, *idle;
-	u32 min_freq = U32_MAX;
-	u8 min_id = U8_MAX;
-	u32 freq;
-
-	if (device->chipset != 0xe4 || !device->pci || !device->pci->pdev ||
-	    device->pci->pdev->vendor != 0x10de ||
-	    device->pci->pdev->device != 0x11b6 ||
-	    device->pci->pdev->subsystem_vendor != 0x1028 ||
-	    device->pci->pdev->subsystem_device != 0x15cd)
-		return;
-
-	list_for_each_entry(pstate, &clk->states, head) {
-		min_id = min(min_id, pstate->pstate);
-		freq = pstate->base.domain[nv_clk_src_gpc];
-		if (!freq)
-			freq = pstate->base.domain[nv_clk_src_core];
-		if (freq && freq < min_freq) {
-			min_freq = freq;
-			lowest = pstate;
-		}
-	}
-
-	/* Keep the synthetic idle state below every VBIOS state and do not
-	 * invent one if the VBIOS already uses the lowest identifier.
-	 */
-	if (!lowest || !min_id || min_freq <= K3100M_IDLE_GPC_KHZ)
-		return;
-
-	idle = kzalloc(sizeof(*idle), GFP_KERNEL);
-	if (!idle)
-		return;
-
-	INIT_LIST_HEAD(&idle->list);
-	idle->pstate = min_id - 1;
-	idle->fanspeed = lowest->fanspeed;
-	idle->pcie_speed = lowest->pcie_speed;
-	idle->pcie_width = lowest->pcie_width;
-	idle->base = lowest->base;
-	idle->base.domain[nv_clk_src_core] = K3100M_IDLE_CORE_KHZ;
-	/* GK104 reports its GPC/shader PLL at twice the core clock. */
-	idle->base.domain[nv_clk_src_gpc] = K3100M_IDLE_GPC_KHZ;
-	idle->base.domain[nv_clk_src_shader] = K3100M_IDLE_GPC_KHZ;
-	list_add(&idle->head, &clk->states);
-	clk->state_nr++;
-
-	nvkm_pstate_info(clk, idle);
-}
-
 int
 nvkm_clk_ctor(const struct nvkm_clk_func *func, struct nvkm_device *device,
 	      enum nvkm_subdev_type type, int inst, bool allow_reclock, struct nvkm_clk *clk)
@@ -1120,8 +1064,6 @@ nvkm_clk_ctor(const struct nvkm_clk_func *func, struct nvkm_device *device,
 			list_add_tail(&func->pstates[idx].head, &clk->states);
 		clk->state_nr = func->nr_pstates;
 	}
-
-	nvkm_clk_k3100m_idle(clk);
 
 	mode = nvkm_stropt(device->cfgopt, "NvClkMode", &arglen);
 	if (mode) {
