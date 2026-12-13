@@ -1037,7 +1037,8 @@ nvkm_clk_k3100m_idle(struct nvkm_clk *clk)
 	    device->pci->pdev->vendor != 0x10de ||
 	    device->pci->pdev->device != 0x11b6 ||
 	    device->pci->pdev->subsystem_vendor != 0x1028 ||
-	    device->pci->pdev->subsystem_device != 0x15cd)
+	    (device->pci->pdev->subsystem_device != 0x05cd &&
+	     device->pci->pdev->subsystem_device != 0x15cd))
 		return;
 
 	list_for_each_entry(pstate, &clk->states, head) {
