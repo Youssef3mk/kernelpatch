@@ -33,8 +33,6 @@
 #include <linux/debugfs.h>
 #include <linux/math64.h>
 #include <linux/sysfs.h>
-#include <linux/string.h>
-#include <linux/jiffies.h>
 
 #include <drm/clients/drm_client_setup.h>
 #include <drm/drm_drv.h>
@@ -49,11 +47,7 @@
 #include <core/option.h>
 #include <core/pci.h>
 #include <core/tegra.h>
-#include <subdev/clk.h>
 #include <subdev/mc.h>
-#include <subdev/pci.h>
-#include <subdev/therm.h>
-#include <subdev/bios/therm.h>
 
 #include <nvif/driver.h>
 #include <nvif/fifo.h>
@@ -63,7 +57,6 @@
 
 #include <nvif/class.h>
 #include <nvif/cl0002.h>
-#include <nvif/if0001.h>
 
 #include "nouveau_drv.h"
 #include "nouveau_dma.h"
@@ -710,356 +703,6 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
 	spin_unlock_irqrestore(&drm->hw_busy_lock, flags);
 }
 
-#define NOUVEAU_PSTATE_POLICY_INTERVAL_MS 250
-#define NOUVEAU_PSTATE_POLICY_MIN_DWELL_MS 50
-#define NOUVEAU_PSTATE_POLICY_MAX_DWELL_MS 30000
-#define NOUVEAU_K3100M_IDLE_GPC_KHZ 262000
-
-static bool
-nouveau_pstate_policy_is_k3100m(struct nvkm_device *device)
-{
-	return device->pci && device->pci->pdev &&
-	       device->pci->pdev->vendor == 0x10de &&
-	       device->pci->pdev->device == 0x11b6 &&
-	       device->pci->pdev->subsystem_vendor == 0x1028 &&
-	       device->pci->pdev->subsystem_device == 0x15cd;
-}
-
-static int
-nouveau_pstate_policy_init(struct nouveau_drm *drm)
-{
-	struct nvkm_device *device = drm->nvkm;
-	struct nvkm_clk *clk = device->clk;
-	struct nvkm_pstate *pstate;
-	unsigned int i = 0;
-	u8 bios_temp;
-	int policy_temp;
-
-	if (!nouveau_pstate_policy_is_k3100m(device) || !device->pmu ||
-	    !nvkm_mc_enabled(device, NVKM_SUBDEV_PMU, 0) ||
-	    !device->therm || !clk || !clk->allow_reclock)
-		return -EOPNOTSUPP;
-
-	bios_temp = device->therm->bios_sensor.thrs_down_clock.temp;
-	if (!bios_temp || nvkm_therm_temp_get(device->therm) < 0)
-		return -ENODEV;
-	policy_temp = nvbios_therm_policy_temp(device->bios);
-	if (policy_temp > 0)
-		bios_temp = min_t(u8, bios_temp, policy_temp);
-	if (clk->state_nr < 2 || clk->state_nr > NOUVEAU_PSTATE_POLICY_MAX)
-		return -E2BIG;
-
-	list_for_each_entry(pstate, &clk->states, head) {
-		struct nouveau_pstate_policy_level *level;
-		u32 enter;
-
-		if (i >= ARRAY_SIZE(drm->pstate_policy_levels))
-			return -E2BIG;
-
-		level = &drm->pstate_policy_levels[i];
-		level->id = pstate->pstate;
-		enter = min_t(u32, 90, 25 + i * 15);
-		level->up_percent = i ? enter : 0;
-		level->down_percent = i ? enter - 10 : 0;
-		level->up_ms = 300;
-		level->down_ms = 1500;
-		i++;
-	}
-
-	if (i != clk->state_nr ||
-	    clk->states.next == &clk->states ||
-	    list_first_entry(&clk->states, struct nvkm_pstate, head)->
-		    base.domain[nv_clk_src_gpc] != NOUVEAU_K3100M_IDLE_GPC_KHZ)
-		return -EINVAL;
-
-	drm->pstate_policy_count = i;
-	drm->pstate_policy_level = 0;
-	drm->pstate_policy_bios_temp = bios_temp;
-	drm->pstate_policy_temp = 0;
-	drm->pstate_policy_hysteresis =
-		device->therm->bios_sensor.thrs_down_clock.hysteresis;
-	if (!drm->pstate_policy_hysteresis)
-		drm->pstate_policy_hysteresis = 3;
-	drm->pstate_policy_supported = true;
-	return 0;
-}
-
-static void
-nouveau_pstate_policy_work(struct work_struct *work)
-{
-	struct nouveau_drm *drm = container_of(to_delayed_work(work),
-					      struct nouveau_drm,
-					      pstate_policy_work);
-	struct nvkm_device *device = drm->nvkm;
-	struct nvkm_clk *clk = device->clk;
-	u8 pct[4], busy = 0;
-	int temp, rpm, i, candidate = -1, retarget = -1;
-	unsigned int target, limit, max_level;
-	unsigned long dwell, now = jiffies;
-	bool enabled, hot;
-
-	mutex_lock(&drm->pstate_policy_lock);
-	enabled = drm->pstate_policy_enabled;
-	mutex_unlock(&drm->pstate_policy_lock);
-	if (!enabled)
-		return;
-
-	rpm = pm_runtime_get_if_in_use(drm->dev->dev);
-	if (rpm <= 0)
-		goto done;
-
-	nouveau_hw_busy_sample(drm, pct);
-	for (i = 0; i < ARRAY_SIZE(pct); i++)
-		busy = max(busy, pct[i]);
-	temp = nvkm_therm_temp_get(device->therm);
-
-	mutex_lock(&drm->pstate_policy_lock);
-	if (!drm->pstate_policy_enabled) {
-		mutex_unlock(&drm->pstate_policy_lock);
-		goto done;
-	}
-
-	target = min_t(unsigned int, drm->pstate_policy_level,
-		       drm->pstate_policy_count - 1);
-	limit = drm->pstate_policy_temp ? drm->pstate_policy_temp :
-		drm->pstate_policy_bios_temp;
-
-	if (temp < 0 || temp >= limit)
-		drm->pstate_policy_hot = true;
-	else if (drm->pstate_policy_hot &&
-		 temp <= limit - min_t(u8, limit, drm->pstate_policy_hysteresis))
-		drm->pstate_policy_hot = false;
-
-	hot = drm->pstate_policy_hot;
-	{
-		unsigned int current_level = min_t(unsigned int,
-						   drm->pstate_policy_level,
-						   drm->pstate_policy_count - 1);
-
-		max_level = hot ? min_t(unsigned int,
-					drm->pstate_policy_count - 1, 1) :
-			drm->pstate_policy_count - 1;
-		if (current_level > max_level) {
-			target = max_level;
-			drm->pstate_policy_candidate_valid = false;
-		} else if (current_level < max_level &&
-			   busy >= drm->pstate_policy_levels[current_level + 1].up_percent) {
-			candidate = current_level + 1;
-			dwell = msecs_to_jiffies(
-				drm->pstate_policy_levels[candidate].up_ms);
-		} else if (current_level > 0 &&
-			   busy <= drm->pstate_policy_levels[current_level].down_percent) {
-			candidate = current_level - 1;
-			dwell = msecs_to_jiffies(
-				drm->pstate_policy_levels[current_level].down_ms);
-		} else {
-			drm->pstate_policy_candidate_valid = false;
-		}
-
-		if (candidate >= 0) {
-			if (!drm->pstate_policy_candidate_valid ||
-			    drm->pstate_policy_candidate != candidate) {
-				drm->pstate_policy_candidate = candidate;
-				drm->pstate_policy_candidate_since = now;
-				drm->pstate_policy_candidate_valid = true;
-			} else if (time_after_eq(now,
-					drm->pstate_policy_candidate_since + dwell)) {
-				target = candidate;
-				drm->pstate_policy_candidate_valid = false;
-			}
-		}
-	}
-
-	if (target != drm->pstate_policy_level) {
-		drm->pstate_policy_level = target;
-		retarget = target;
-	} else if (clk->pstate < 0) {
-		retarget = target;
-	}
-	mutex_unlock(&drm->pstate_policy_lock);
-
-	if (retarget >= 0 && clk)
-		nvkm_clk_astate(clk, retarget, 0, false);
-
-done:
-	if (rpm > 0) {
-		pm_runtime_mark_last_busy(drm->dev->dev);
-		pm_runtime_put_autosuspend(drm->dev->dev);
-	}
-
-	mutex_lock(&drm->pstate_policy_lock);
-	enabled = drm->pstate_policy_enabled;
-	mutex_unlock(&drm->pstate_policy_lock);
-	if (enabled)
-		schedule_delayed_work(&drm->pstate_policy_work,
-				      msecs_to_jiffies(
-					      NOUVEAU_PSTATE_POLICY_INTERVAL_MS));
-}
-
-static ssize_t
-pstate_policy_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct nouveau_drm *drm = dev_get_drvdata(dev);
-	ssize_t len = 0;
-	unsigned int i;
-
-	if (!drm->pstate_policy_supported)
-		return -EOPNOTSUPP;
-
-	mutex_lock(&drm->pstate_policy_lock);
-	len += scnprintf(buf + len, PAGE_SIZE - len,
-			 "mode=%s thermal=%uC vbios_max=%uC hysteresis=%uC\n",
-			 drm->pstate_policy_enabled ? "auto" : "off",
-			 drm->pstate_policy_temp ? drm->pstate_policy_temp :
-			 drm->pstate_policy_bios_temp,
-			 drm->pstate_policy_bios_temp,
-			 drm->pstate_policy_hysteresis);
-	len += scnprintf(buf + len, PAGE_SIZE - len,
-			 "write: auto | off | thermal <C|0> | state <hex-id> <up%%> <down%%> <up-ms> <down-ms>\n");
-	for (i = 0; i < drm->pstate_policy_count && len < PAGE_SIZE; i++) {
-		const struct nouveau_pstate_policy_level *level =
-			&drm->pstate_policy_levels[i];
-
-		len += scnprintf(buf + len, PAGE_SIZE - len,
-				 "%02x up=%u%%/%ums down=%u%%/%ums%s\n",
-				 level->id, level->up_percent, level->up_ms,
-				 level->down_percent, level->down_ms,
-				 i == drm->pstate_policy_level ? " *" : "");
-	}
-	mutex_unlock(&drm->pstate_policy_lock);
-	return len;
-}
-
-static ssize_t
-pstate_policy_store(struct device *dev, struct device_attribute *attr,
-		    const char *buf, size_t count)
-{
-	struct nouveau_drm *drm = dev_get_drvdata(dev);
-	struct nvkm_clk *clk = drm->nvkm->clk;
-	char input[128], extra, *command;
-	unsigned int id, up, down, up_ms, down_ms, temp, i;
-	bool found = false;
-	int ret;
-
-	if (!drm->pstate_policy_supported)
-		return -EOPNOTSUPP;
-	if (!count || count >= sizeof(input))
-		return -EINVAL;
-	memcpy(input, buf, count);
-	input[count] = '\0';
-	command = strim(input);
-
-	if (sysfs_streq(command, "auto")) {
-		mutex_lock(&drm->pstate_policy_lock);
-		drm->pstate_policy_enabled = true;
-		drm->pstate_policy_hot = false;
-		drm->pstate_policy_candidate_valid = false;
-		i = drm->pstate_policy_level;
-		mutex_unlock(&drm->pstate_policy_lock);
-
-		nvkm_clk_astate(clk, i, 0, false);
-		ret = nvkm_clk_ustate(clk, NVIF_CONTROL_PSTATE_USER_V0_STATE_PERFMON, 0);
-		if (ret)
-			goto auto_fail;
-		ret = nvkm_clk_ustate(clk, NVIF_CONTROL_PSTATE_USER_V0_STATE_PERFMON, 1);
-		if (ret)
-			goto auto_fail;
-		schedule_delayed_work(&drm->pstate_policy_work, 0);
-		return count;
-	}
-
-	if (sysfs_streq(command, "off")) {
-		mutex_lock(&drm->pstate_policy_lock);
-		drm->pstate_policy_enabled = false;
-		drm->pstate_policy_candidate_valid = false;
-		mutex_unlock(&drm->pstate_policy_lock);
-		cancel_delayed_work_sync(&drm->pstate_policy_work);
-		ret = nvkm_clk_ustate(clk, NVIF_CONTROL_PSTATE_USER_V0_STATE_UNKNOWN, 0);
-		if (ret)
-			return ret;
-		ret = nvkm_clk_ustate(clk, NVIF_CONTROL_PSTATE_USER_V0_STATE_UNKNOWN, 1);
-		if (ret)
-			return ret;
-		return count;
-	}
-
-	if (sscanf(command, "thermal %u %c", &temp, &extra) == 1) {
-		if (temp && (temp < 30 || temp > drm->pstate_policy_bios_temp))
-			return -ERANGE;
-		mutex_lock(&drm->pstate_policy_lock);
-		drm->pstate_policy_temp = temp;
-		drm->pstate_policy_hot = false;
-		drm->pstate_policy_candidate_valid = false;
-		mutex_unlock(&drm->pstate_policy_lock);
-		return count;
-	}
-
-	if (sscanf(command, "state %x %u %u %u %u %c",
-		   &id, &up, &down, &up_ms, &down_ms, &extra) != 5)
-		return -EINVAL;
-	if (up > 100 || down > 100 || down >= up ||
-	    up_ms < NOUVEAU_PSTATE_POLICY_MIN_DWELL_MS ||
-	    up_ms > NOUVEAU_PSTATE_POLICY_MAX_DWELL_MS ||
-	    down_ms < NOUVEAU_PSTATE_POLICY_MIN_DWELL_MS ||
-	    down_ms > NOUVEAU_PSTATE_POLICY_MAX_DWELL_MS)
-		return -ERANGE;
-
-	mutex_lock(&drm->pstate_policy_lock);
-	for (i = 0; i < drm->pstate_policy_count; i++) {
-		struct nouveau_pstate_policy_level *level =
-			&drm->pstate_policy_levels[i];
-
-		if (level->id != id)
-			continue;
-		level->up_percent = up;
-		level->down_percent = down;
-		level->up_ms = up_ms;
-		level->down_ms = down_ms;
-		drm->pstate_policy_candidate_valid = false;
-		found = true;
-	}
-	mutex_unlock(&drm->pstate_policy_lock);
-	return found ? count : -ENOENT;
-
-auto_fail:
-	mutex_lock(&drm->pstate_policy_lock);
-	drm->pstate_policy_enabled = false;
-	mutex_unlock(&drm->pstate_policy_lock);
-	nvkm_clk_ustate(clk, NVIF_CONTROL_PSTATE_USER_V0_STATE_UNKNOWN, 0);
-	nvkm_clk_ustate(clk, NVIF_CONTROL_PSTATE_USER_V0_STATE_UNKNOWN, 1);
-	return ret;
-}
-static DEVICE_ATTR_RW(pstate_policy);
-
-static void
-nouveau_pstate_policy_start(struct nouveau_drm *drm)
-{
-	struct nvkm_clk *clk = drm->nvkm->clk;
-	int ret;
-
-	if (!drm->pstate_policy_supported || !drm->pstate_policy_registered)
-		return;
-
-	ret = nvkm_clk_astate(clk, 0, 0, true);
-	if (!ret)
-		ret = nvkm_clk_ustate(clk,
-			NVIF_CONTROL_PSTATE_USER_V0_STATE_PERFMON, 0);
-	if (!ret)
-		ret = nvkm_clk_ustate(clk,
-			NVIF_CONTROL_PSTATE_USER_V0_STATE_PERFMON, 1);
-	if (ret) {
-		nvkm_clk_ustate(clk, NVIF_CONTROL_PSTATE_USER_V0_STATE_UNKNOWN, 0);
-		nvkm_clk_ustate(clk, NVIF_CONTROL_PSTATE_USER_V0_STATE_UNKNOWN, 1);
-		NV_WARN(drm, "P-state governor could not start: %d\n", ret);
-		return;
-	}
-
-	mutex_lock(&drm->pstate_policy_lock);
-	drm->pstate_policy_enabled = true;
-	mutex_unlock(&drm->pstate_policy_lock);
-	schedule_delayed_work(&drm->pstate_policy_work, 0);
-}
-
 static ssize_t
 gpu_busy_percent_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -1160,18 +803,6 @@ nouveau_telemetry_init(struct drm_device *dev)
 		return;
 	}
 	drm->sysfs_telemetry_registered = true;
-
-	ret = nouveau_pstate_policy_init(drm);
-	if (ret == 0) {
-		ret = sysfs_create_file(&dev->dev->kobj,
-					&dev_attr_pstate_policy.attr);
-		if (ret) {
-			drm->pstate_policy_supported = false;
-			NV_WARN(drm, "Failed to register P-state policy: %d\n", ret);
-		} else {
-			drm->pstate_policy_registered = true;
-		}
-	}
 }
 
 static void
@@ -1179,11 +810,6 @@ nouveau_telemetry_fini(struct drm_device *dev)
 {
 	struct nouveau_drm *drm = nouveau_drm(dev);
 	struct nvkm_device *device = nvxx_device(drm);
-
-	if (drm->pstate_policy_registered) {
-		sysfs_remove_file(&dev->dev->kobj, &dev_attr_pstate_policy.attr);
-		drm->pstate_policy_registered = false;
-	}
 
 	if (!drm->sysfs_telemetry_registered)
 		return;
@@ -1201,7 +827,6 @@ nouveau_drm_device_fini(struct nouveau_drm *drm)
 	struct drm_device *dev = drm->dev;
 	struct nouveau_cli *cli, *temp_cli;
 
-	cancel_delayed_work_sync(&drm->pstate_policy_work);
 	if (nouveau_pmops_runtime()) {
 		pm_runtime_get_sync(dev->dev);
 		pm_runtime_forbid(dev->dev);
@@ -1317,7 +942,6 @@ nouveau_drm_device_init(struct nouveau_drm *drm)
 		return ret;
 	}
 
-	nouveau_pstate_policy_start(drm);
 	return 0;
 fail_dispinit:
 	nouveau_display_destroy(dev);
@@ -1346,7 +970,6 @@ nouveau_drm_device_del(struct nouveau_drm *drm)
 	nvif_parent_dtor(&drm->parent);
 
 	mutex_destroy(&drm->client_mutex);
-	mutex_destroy(&drm->pstate_policy_lock);
 	kfree(drm);
 }
 
@@ -1368,8 +991,6 @@ nouveau_drm_device_new(const struct drm_driver *drm_driver, struct device *paren
 	if (!drm)
 		return ERR_PTR(-ENOMEM);
 
-	INIT_DELAYED_WORK(&drm->pstate_policy_work, nouveau_pstate_policy_work);
-	mutex_init(&drm->pstate_policy_lock);
 	drm->nvkm = device;
 
 	drm->dev = drm_dev_alloc(drm_driver, parent);

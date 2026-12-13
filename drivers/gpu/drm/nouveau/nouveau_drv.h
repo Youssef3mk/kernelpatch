@@ -38,7 +38,6 @@
  */
 
 #include <linux/notifier.h>
-#include <linux/workqueue.h>
 
 #include <nvif/client.h>
 #include <nvif/device.h>
@@ -71,15 +70,6 @@ struct platform_device;
 struct nouveau_drm_tile {
 	struct nouveau_fence *fence;
 	bool used;
-};
-
-#define NOUVEAU_PSTATE_POLICY_MAX 16
-struct nouveau_pstate_policy_level {
-	u8 id;
-	u8 up_percent;
-	u8 down_percent;
-	u32 up_ms;
-	u32 down_ms;
 };
 
 enum nouveau_drm_object_route {
@@ -311,22 +301,6 @@ struct nouveau_drm {
 	u32 hw_busy_last_cnt[4];
 	u8 hw_busy_last_pct[4];
 	bool hw_busy_primed;
-	struct delayed_work pstate_policy_work;
-	struct mutex pstate_policy_lock;
-	struct nouveau_pstate_policy_level
-		pstate_policy_levels[NOUVEAU_PSTATE_POLICY_MAX];
-	unsigned int pstate_policy_count;
-	unsigned int pstate_policy_level;
-	unsigned int pstate_policy_candidate;
-	unsigned long pstate_policy_candidate_since;
-	u8 pstate_policy_bios_temp;
-	u8 pstate_policy_temp;
-	u8 pstate_policy_hysteresis;
-	bool pstate_policy_supported;
-	bool pstate_policy_registered;
-	bool pstate_policy_enabled;
-	bool pstate_policy_hot;
-	bool pstate_policy_candidate_valid;
 
 	/* led management */
 	struct nouveau_led *led;
