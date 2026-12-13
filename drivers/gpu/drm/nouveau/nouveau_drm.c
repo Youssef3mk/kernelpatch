@@ -722,8 +722,7 @@ nouveau_pstate_policy_is_k3100m(struct nvkm_device *device)
 	       device->pci->pdev->vendor == 0x10de &&
 	       device->pci->pdev->device == 0x11b6 &&
 	       device->pci->pdev->subsystem_vendor == 0x1028 &&
-	       (device->pci->pdev->subsystem_device == 0x05cd ||
-		device->pci->pdev->subsystem_device == 0x15cd);
+	       device->pci->pdev->subsystem_device == 0x15cd;
 }
 
 static int
