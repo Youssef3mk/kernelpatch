@@ -82,7 +82,13 @@ gk104_top_parse(struct nvkm_top *top)
 		case 0x00000008: O_(NVKM_ENGINE_MSPDEC,    0); break;
 		case 0x00000009: O_(NVKM_ENGINE_MSPPP ,    0); break;
 		case 0x0000000a: O_(NVKM_ENGINE_MSVLD ,    0); break;
-		case 0x0000000b: O_(NVKM_ENGINE_MSENC ,    0); break;
+		case 0x0000000b:
+			/* GK104 exposes the NVENC block as MSENC in the TOP table. */
+			if (device->chipset == 0xe4)
+				O_(NVKM_ENGINE_NVENC, 0);
+			else
+				O_(NVKM_ENGINE_MSENC, 0);
+			break;
 		case 0x0000000c: O_(NVKM_ENGINE_VIC   ,    0); break;
 		case 0x0000000d: O_(NVKM_ENGINE_SEC2  ,    0); break;
 		case 0x0000000e: I_(NVKM_ENGINE_NVENC , inst); break;
