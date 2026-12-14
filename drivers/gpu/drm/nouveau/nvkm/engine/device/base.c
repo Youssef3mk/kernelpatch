@@ -1631,6 +1631,7 @@ nve4_chipset = {
 	.mspdec   = { 0x00000001, nve4_mspdec_new },
 	.msppp    = { 0x00000001, gk104_msppp_new },
 	.msvld    = { 0x00000001, nve4_msvld_new },
+	.nvenc    = { 0x00000001, gk104_nvenc_new },
 	.sw       = { 0x00000001, gf100_sw_new },
 };
 

@@ -38,6 +38,8 @@
 #include "nouveau_vmm.h"
 #include "nouveau_sched.h"
 
+#define NOUVEAU_FIFO_ENGINE_NVENC 0x400
+
 static struct nouveau_abi16 *
 nouveau_abi16(struct drm_file *file_priv)
 {
@@ -383,6 +385,9 @@ nouveau_abi16_ioctl_channel_alloc(ABI16_IOCTL_ARGS)
 				break;
 			case NOUVEAU_FIFO_ENGINE_BSP:
 				engine = NV_DEVICE_HOST_RUNLIST_ENGINES_MSVLD;
+				break;
+			case NOUVEAU_FIFO_ENGINE_NVENC:
+				engine = NV_DEVICE_HOST_RUNLIST_ENGINES_NVENC;
 				break;
 			case NOUVEAU_FIFO_ENGINE_CE:
 				engine = NV_DEVICE_HOST_RUNLIST_ENGINES_CE;

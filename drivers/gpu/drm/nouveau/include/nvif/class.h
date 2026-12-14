@@ -236,6 +236,8 @@
 #define G98_MSPPP                                                    0x000088b3
 #define GF100_MSPPP                                                  0x000090b3
 
+#define GK104_NVENC                                                  0x000090b7
+
 #define G98_SEC                                                      0x000088b4
 
 #define GT212_DMA                                                    0x000085b5
