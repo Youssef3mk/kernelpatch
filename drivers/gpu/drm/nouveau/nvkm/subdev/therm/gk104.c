@@ -80,6 +80,7 @@ const struct gk104_clkgate_engine_info gk104_clkgate_engine_info[] = {
 	{ NVKM_ENGINE_CE,     0, 0x10 },
 	{ NVKM_ENGINE_CE,     1, 0x14 },
 	{ NVKM_ENGINE_MSENC,  0, 0x18 },
+	{ NVKM_ENGINE_NVENC,  0, 0x18 },
 	{ NVKM_ENGINE_CE,     2, 0x1c },
 	{ NVKM_SUBDEV_NR },
 };

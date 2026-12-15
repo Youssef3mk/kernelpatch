@@ -188,6 +188,8 @@ gk104_ectx_ctor(struct nvkm_engn *engn, struct nvkm_vctx *vctx)
 	case NVKM_ENGINE_MSPDEC:
 	case NVKM_ENGINE_MSPPP:
 	case NVKM_ENGINE_MSVLD:
+	case NVKM_ENGINE_MSENC:
+	case NVKM_ENGINE_NVENC:
 		args.priv = 0;
 		break;
 	default:
