@@ -2,6 +2,7 @@
 #include "priv.h"
 
 #include <core/gpuobj.h>
+#include <core/object.h>
 
 #include <nvif/class.h>
 
