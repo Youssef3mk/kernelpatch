@@ -57,5 +57,5 @@ In addition to the upstream and community patches, this project includes custom 
 ### Main Improvements
 
 - **Video Encoding:** Adds video encoding support. tested in obs and brave browser 
-- **BLGC / SLGC:** Adds support for BLGC and SLCG power-management features.in my card it make idle power usage from 15 ~16  to 12~15 
+- **BLGC / SLGC:** Adds support for BLGC and SLCG power-management features.in my card it make idle power usage from 15 - 16w  to 12-15 w
 - **Reclocking Stability:** Aims to eliminate flickering during GPU reclocking. tested on card 
