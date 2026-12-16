@@ -29,6 +29,85 @@
   produced warnings without visible crashes and were removed; do not restore
   them without further evidence.
 
+## Engine review against the GK104 traces
+
+Two captures are used: `decode_and_x11_desktop_mmiotrace.log` (NVIDIA 340,
+desktop/decode) and `nvenc_mmiotrace.txt` (NVIDIA 390.157, NVENC). Both are
+PCI device `10de:11b6`. Addresses below are BAR0 offsets; trace addresses are
+`0xf4000000 + offset`.
+
+- GR (`0x400000`): the existing BLCG/SLCG tables match the init writes in both
+  captures, including the auxiliary SLCG registers.
+- PBUS (`0x001000`): both captures write `NV_PBUS_EXT_CG` (`0x001c00`) as
+  `0x42` right after the bus interrupt setup and before the BAR registers.
+  This is PBUS's own idle clock gating (`IDLE_CG_DLY_CNT = 2`,
+  `IDLE_CG_EN = 1`), not a PGRAPH auxiliary register.  It is now programmed by
+  `gf100_bus_init()` when clock gating is enabled, for the same
+  GK104/106/107 chipset range as the FIFO gating.
+- FB (`0x100000`): the existing BLCG/SLCG tables match the init writes,
+  including `0x100d10 = 0xc244`, `0x100d30 = 0xc242`, `0x100c98 = 0x242` and
+  the `0x17e0xx` broadcast entries.
+- FIFO (`0x002000`, runq `0x040000`-`0x044000`): both captures program three
+  clock-gating registers that Nouveau did not:
+  - `0x0026a0` (`CHSW_BLKCG`) = `0x0000c242`
+  - `0x0026a4` (`RLP_BLKCG`)  = `0x0000c242`
+  - `0x040130 + runq * 0x2000` (`PSUBFIFO UNK130_JOE`) = `0x0000c242`
+  These are now applied during FIFO init for GK104/GK106/GK107, gated by
+  `NvPmEnableGating`. GK110 shares this FIFO code but is excluded until its
+  values are validated. The RM runq sequence also clears the
+  LBREQ/LBDAT_TIMEOUT bits in `0x04013c` and `0x04010c` (`0xfffff6ff` instead
+  of Nouveau's `0xfffffeff`). That difference is left alone here: it disables
+  diagnostic interrupt sources and is not needed for clock gating. `0x002528`
+  (`INTR_EN_NRHOST`) is also deliberately not programmed because Nouveau has
+  no handler for that vector.
+- CE (`0x104000`-`0x106000`): the captures contain no CE init table, only
+  CE-specific interrupt/idle registers. CE is bound through FIFO; there is no
+  separate CE gating block to restore.
+- NVENC (`0x1c2000`): `gk104_nvenc_init()` matches the trace writes exactly
+  (`0x040`, `0x084`, `0x014`, `0xf28`, `0x010/0x01c`, ...). No change.
+- VLD/PPDEC/PPPP (`0x084000`-`0x086000`): no BLCG/SLCG writes in either
+  capture. Decode programming is intentionally untouched.
+- PDISP (`0x610000`): the init sequence matches `gf119_disp_init()`; the
+  remaining writes are runtime supervisor/modeset writes. No missing gating
+  registers.
+- PXBAR (`0x13b000`): `0x13c054/0x13c0d4/0x13c154/0x13c1d4` toggle
+  `1 -> 0 -> 1` during init and again around modeset activity. These are
+  dynamic partition controls, not static BLCG, and are not programmed.
+
+A scan of all init-window writes with the common gating values
+(`0x42/0x44/0x45/0x7f/0x242/0xc242/0xc244/0x4046`) found hits only in GR, FB,
+FIFO, PBUS, PXBAR and PPCI/auxiliary ranges already covered by the existing
+tables. PBUS `NV_PBUS_EXT_CG` (`0x001c00`) was the one uncovered hit and is now
+programmed in bus init; FIFO was the only engine with a missing static gating
+block.
+
+## Sysfs telemetry
+
+Registered on the PCI device (for example
+`/sys/class/drm/card0/device/`):
+
+- `gpu_busy_percent` - peak of GR/FB/VDEC/CE/VENC; now includes NVENC.
+- `gpu_busy_detail` - `gr:%u fb:%u vdec:%u ce:%u venc:%u`.
+- `video_decode_percent` - `PVLD | PPDEC | PPPP` busy percentage.
+- `video_encode_percent` - `PVENC0` busy percentage.
+- `mem_info_vram_total`, `mem_info_vram_used`.
+
+The implementation uses the PDaemon PPWR counters at `0x10a504`-`0x10a55c`.
+Counter 0 is a free-running reference (mode 3); counters 1..5 are busy
+counters (mode 2) with masks GR `0x1`, FB `0x80`, VDEC `0x70`, CE `0x380000`
+(`PCOPY0/1/2`) and VENC `0x20000` (`PVENC0`, confirmed by both traces). RM
+programs `0x380001` for GR and all three copy engines in one slot; the driver
+keeps them separate. Values are
+percentages over the interval since the previous read. The first read and any
+read after more than 5 seconds of idle or resume return 0 while re-priming, so
+monitoring tools should sample at most once per second. The counters are
+31-bit and wrap after roughly 5.3-10.6 seconds depending on the PPWR clock,
+which is why the re-prime window is deliberately short; extending it requires
+a wrap-safe 64-bit extension.
+
+Decode sampling only observes the existing decode engines; it does not alter
+decode programming.
+
 ## Remaining power-management follow-up
 
 - [ ] Compare Nouveau and NVIDIA 390 power under matching display, AC/battery,
@@ -41,3 +120,11 @@
   capture.
 - [ ] Verify GK104 thermal downclock and fan response at the VBIOS thresholds;
   distinguish Nouveau software actions from hardware thermal safeguards.
+- [ ] Test the new FIFO and PBUS `EXT_CG` gating writes with
+  `NvPmEnableGating` on the K3100M: idle power, suspend/resume, long-run
+  encode/decode, and context-switch stability.
+- [ ] Validate `video_encode_percent` with an `h264_nvenc` encode and
+  `video_decode_percent` with a decode workload; confirm both stay at 0 when
+  the engines are idle.
+- [ ] Decide whether cumulative busy-time nodes are needed in addition to the
+  instantaneous percentages.

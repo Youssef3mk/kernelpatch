@@ -12,6 +12,9 @@
 #define DRIVER_MINOR		4
 #define DRIVER_PATCHLEVEL	0
 
+/* GR, FB, VDEC, CE and VENC PPWR busy counters. */
+#define NOUVEAU_HW_BUSY_ENGINES	5
+
 /*
  * 1.1.1:
  * 	- added support for tiled system memory buffer objects
@@ -298,8 +301,8 @@ struct nouveau_drm {
 	spinlock_t hw_busy_lock;
 	u64 hw_busy_last_ns;
 	u32 hw_busy_last_ref;
-	u32 hw_busy_last_cnt[4];
-	u8 hw_busy_last_pct[4];
+	u32 hw_busy_last_cnt[NOUVEAU_HW_BUSY_ENGINES];
+	u8 hw_busy_last_pct[NOUVEAU_HW_BUSY_ENGINES];
 	bool hw_busy_primed;
 
 	/* led management */

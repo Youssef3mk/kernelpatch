@@ -25,6 +25,7 @@
 #include "priv.h"
 
 #include <subdev/gsp.h>
+#include <subdev/therm.h>
 
 static void
 gf100_bus_intr(struct nvkm_bus *bus)
@@ -60,8 +61,17 @@ static void
 gf100_bus_init(struct nvkm_bus *bus)
 {
 	struct nvkm_device *device = bus->subdev.device;
+
 	nvkm_wr32(device, 0x001100, 0xffffffff);
 	nvkm_wr32(device, 0x001140, 0x0000000e);
+
+	/* NV_PBUS_EXT_CG: two-cycle idle delay, PBUS idle clock gating
+	 * enabled. RM writes this during bus init in the GK104 captures;
+	 * keep it opt-in like the other BLCG/SLCG programming.
+	 */
+	if (device->chipset >= 0x0e0 && device->chipset < 0x0f0 &&
+	    device->therm && device->therm->clkgating_enabled)
+		nvkm_wr32(device, 0x001c00, 0x00000042);
 }
 
 static const struct nvkm_bus_func

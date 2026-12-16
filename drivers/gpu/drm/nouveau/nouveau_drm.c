@@ -595,11 +595,20 @@ nouveau_parent = {
 #define NOUVEAU_PPWR_IDLE_COUNT(i) (0x10a508 + ((i) * 0x10))
 #define NOUVEAU_PPWR_IDLE_CTRL(i)  (0x10a50c + ((i) * 0x10))
 
-static const u32 nouveau_ppwr_engine_masks[4] = {
-	0x00000001, /* GR: PGRAPH 3D / Compute */
-	0x00000080, /* FB: Memory controller */
-	0x00000070, /* VDEC: MSPDEC | MSVLD | MSPPP */
-	0x00180000, /* CE: Copy Engine 0 | Copy Engine 1 */
+enum {
+	NOUVEAU_PPWR_GR = 0,
+	NOUVEAU_PPWR_FB,
+	NOUVEAU_PPWR_VDEC,
+	NOUVEAU_PPWR_CE,
+	NOUVEAU_PPWR_VENC,
+};
+
+static const u32 nouveau_ppwr_engine_masks[NOUVEAU_HW_BUSY_ENGINES] = {
+	[NOUVEAU_PPWR_GR]   = 0x00000001, /* PGRAPH 3D / Compute */
+	[NOUVEAU_PPWR_FB]   = 0x00000080, /* Memory controller */
+	[NOUVEAU_PPWR_VDEC] = 0x00000070, /* MSPDEC | MSVLD | MSPPP */
+	[NOUVEAU_PPWR_CE]   = 0x00380000, /* Copy Engine 0 | 1 | 2 */
+	[NOUVEAU_PPWR_VENC] = 0x00020000, /* NVENC 0 */
 };
 
 static void
@@ -613,8 +622,8 @@ nouveau_hw_busy_arm_locked(struct nouveau_drm *drm, struct nvkm_device *device)
 	ctrl = nvkm_rd32(device, NOUVEAU_PPWR_IDLE_CTRL(0));
 	nvkm_wr32(device, NOUVEAU_PPWR_IDLE_CTRL(0), (ctrl & ~0x3U) | 0x3U);
 
-	/* Slots 1..4: per-engine busy cycle counters (mode 2 = BUSY) */
-	for (i = 0; i < 4; i++) {
+	/* Slots 1..5: per-engine busy cycle counters (mode 2 = BUSY) */
+	for (i = 0; i < ARRAY_SIZE(nouveau_ppwr_engine_masks); i++) {
 		nvkm_wr32(device, NOUVEAU_PPWR_IDLE_MASK(i + 1),
 			  nouveau_ppwr_engine_masks[i]);
 		ctrl = nvkm_rd32(device, NOUVEAU_PPWR_IDLE_CTRL(i + 1));
@@ -627,16 +636,16 @@ nouveau_hw_busy_arm_locked(struct nouveau_drm *drm, struct nvkm_device *device)
 }
 
 static void
-nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
+nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[NOUVEAU_HW_BUSY_ENGINES])
 {
 	struct drm_device *dev = drm->dev;
 	struct nvkm_device *device = nvxx_device(drm);
 	unsigned long flags;
 	u64 now_ns;
-	u32 ref, cnt[4], delta_ref;
+	u32 ref, cnt[NOUVEAU_HW_BUSY_ENGINES], delta_ref;
 	int i;
 
-	memset(out_pct, 0, 4);
+	memset(out_pct, 0, NOUVEAU_HW_BUSY_ENGINES);
 	if (device->card_type < NV_C0 || !device->pmu)
 		return;
 	if (pm_runtime_suspended(dev->dev))
@@ -653,7 +662,7 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
 
 	now_ns = ktime_get_mono_fast_ns();
 	ref = nvkm_rd32(device, NOUVEAU_PPWR_IDLE_COUNT(0)) & 0x7fffffffU;
-	for (i = 0; i < 4; i++)
+	for (i = 0; i < NOUVEAU_HW_BUSY_ENGINES; i++)
 		cnt[i] = nvkm_rd32(device, NOUVEAU_PPWR_IDLE_COUNT(i + 1)) & 0x7fffffffU;
 
 	/* Re-prime on first sample or after >5 s idle / S3 resume so the 31-bit
@@ -663,7 +672,7 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
 	    (now_ns - drm->hw_busy_last_ns) > 5ULL * NSEC_PER_SEC) {
 		drm->hw_busy_last_ref = ref;
 		drm->hw_busy_last_ns = now_ns;
-		for (i = 0; i < 4; i++)
+		for (i = 0; i < NOUVEAU_HW_BUSY_ENGINES; i++)
 			drm->hw_busy_last_cnt[i] = cnt[i];
 		memset(drm->hw_busy_last_pct, 0, sizeof(drm->hw_busy_last_pct));
 		drm->hw_busy_primed = true;
@@ -675,7 +684,7 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
 	if (delta_ref >= 50000U) {
 		bool reset = false;
 
-		for (i = 0; i < 4; i++) {
+		for (i = 0; i < NOUVEAU_HW_BUSY_ENGINES; i++) {
 			u32 delta_cnt = (cnt[i] - drm->hw_busy_last_cnt[i]) & 0x7fffffffU;
 
 			if (delta_cnt > delta_ref + (delta_ref >> 4)) {
@@ -685,10 +694,10 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
 		}
 		if (reset) {
 			memset(drm->hw_busy_last_pct, 0, sizeof(drm->hw_busy_last_pct));
-			for (i = 0; i < 4; i++)
+			for (i = 0; i < NOUVEAU_HW_BUSY_ENGINES; i++)
 				drm->hw_busy_last_cnt[i] = cnt[i];
 		} else {
-			for (i = 0; i < 4; i++) {
+			for (i = 0; i < NOUVEAU_HW_BUSY_ENGINES; i++) {
 				u32 delta_cnt = (cnt[i] - drm->hw_busy_last_cnt[i]) & 0x7fffffffU;
 				u32 pct = (u32)div64_u64((u64)delta_cnt * 100ULL, delta_ref);
 
@@ -699,7 +708,7 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
 		drm->hw_busy_last_ref = ref;
 		drm->hw_busy_last_ns = now_ns;
 	}
-	memcpy(out_pct, drm->hw_busy_last_pct, 4);
+	memcpy(out_pct, drm->hw_busy_last_pct, NOUVEAU_HW_BUSY_ENGINES);
 	spin_unlock_irqrestore(&drm->hw_busy_lock, flags);
 }
 
@@ -707,11 +716,11 @@ static ssize_t
 gpu_busy_percent_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct nouveau_drm *drm = dev_get_drvdata(dev);
-	u8 pct[4], peak = 0;
+	u8 pct[NOUVEAU_HW_BUSY_ENGINES], peak = 0;
 	int i;
 
 	nouveau_hw_busy_sample(drm, pct);
-	for (i = 0; i < 4; i++) {
+	for (i = 0; i < NOUVEAU_HW_BUSY_ENGINES; i++) {
 		if (pct[i] > peak)
 			peak = pct[i];
 	}
@@ -723,13 +732,37 @@ static ssize_t
 gpu_busy_detail_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct nouveau_drm *drm = dev_get_drvdata(dev);
-	u8 pct[4];
+	u8 pct[NOUVEAU_HW_BUSY_ENGINES];
 
 	nouveau_hw_busy_sample(drm, pct);
-	return sysfs_emit(buf, "gr:%u fb:%u vdec:%u ce:%u\n",
-			  pct[0], pct[1], pct[2], pct[3]);
+	return sysfs_emit(buf, "gr:%u fb:%u vdec:%u ce:%u venc:%u\n",
+			  pct[NOUVEAU_PPWR_GR], pct[NOUVEAU_PPWR_FB],
+			  pct[NOUVEAU_PPWR_VDEC], pct[NOUVEAU_PPWR_CE],
+			  pct[NOUVEAU_PPWR_VENC]);
 }
 static DEVICE_ATTR_RO(gpu_busy_detail);
+
+static ssize_t
+video_decode_percent_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct nouveau_drm *drm = dev_get_drvdata(dev);
+	u8 pct[NOUVEAU_HW_BUSY_ENGINES];
+
+	nouveau_hw_busy_sample(drm, pct);
+	return sysfs_emit(buf, "%u\n", pct[NOUVEAU_PPWR_VDEC]);
+}
+static DEVICE_ATTR_RO(video_decode_percent);
+
+static ssize_t
+video_encode_percent_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct nouveau_drm *drm = dev_get_drvdata(dev);
+	u8 pct[NOUVEAU_HW_BUSY_ENGINES];
+
+	nouveau_hw_busy_sample(drm, pct);
+	return sysfs_emit(buf, "%u\n", pct[NOUVEAU_PPWR_VENC]);
+}
+static DEVICE_ATTR_RO(video_encode_percent);
 
 static ssize_t
 mem_info_vram_total_show(struct device *dev, struct device_attribute *attr, char *buf)
@@ -756,6 +789,8 @@ static DEVICE_ATTR_RO(mem_info_vram_used);
 static struct attribute *nouveau_telemetry_full_attrs[] = {
 	&dev_attr_gpu_busy_percent.attr,
 	&dev_attr_gpu_busy_detail.attr,
+	&dev_attr_video_decode_percent.attr,
+	&dev_attr_video_encode_percent.attr,
 	&dev_attr_mem_info_vram_total.attr,
 	&dev_attr_mem_info_vram_used.attr,
 	NULL,

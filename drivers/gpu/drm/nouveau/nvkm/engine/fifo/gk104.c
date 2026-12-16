@@ -31,10 +31,13 @@
 #include <core/gpuobj.h>
 #include <subdev/mc.h>
 #include <subdev/mmu.h>
+#include <subdev/therm.h>
 #include <subdev/top.h>
 
 #include <nvif/class.h>
 #include <nvif/if900d.h>
+
+static bool gk104_fifo_clkgate_supported(struct nvkm_device *);
 
 void
 gk104_chan_stop(struct nvkm_chan *chan)
@@ -398,6 +401,11 @@ gk104_runq_init(struct nvkm_runq *runq)
 
 	gf100_runq_init(runq);
 
+	/* PSUBIFIFO clock-gating configuration, as programmed by RM. */
+	if (device->therm && device->therm->clkgating_enabled &&
+	    gk104_fifo_clkgate_supported(device))
+		nvkm_wr32(device, 0x040130 + (runq->id * 0x2000), 0x0000c242);
+
 	nvkm_wr32(device, 0x040148 + (runq->id * 0x2000), 0xffffffff); /* HCE.INTR */
 	nvkm_wr32(device, 0x04014c + (runq->id * 0x2000), 0xffffffff); /* HCE.INTREN */
 }
@@ -756,6 +764,26 @@ gk104_fifo_init_pbdmas(struct nvkm_fifo *fifo, u32 mask)
 	nvkm_mask(device, 0x002a04, 0xbfffffff, 0xbfffffff);
 }
 
+static const struct nvkm_therm_clkgate_init
+gk104_fifo_clkgate_blcg_init_main_0[] = {
+	{ 0x0026a0, 1, 0x0000c242 }, /* CHSW_BLKCG */
+	{ 0x0026a4, 1, 0x0000c242 }, /* RLP_BLKCG */
+	{}
+};
+
+static const struct nvkm_therm_clkgate_pack
+gk104_fifo_clkgate_pack[] = {
+	{ gk104_fifo_clkgate_blcg_init_main_0 },
+	{}
+};
+
+/* GK110 shares this FIFO code but has not been validated with these values. */
+static bool
+gk104_fifo_clkgate_supported(struct nvkm_device *device)
+{
+	return device->chipset >= 0x0e0 && device->chipset < 0x0f0;
+}
+
 void
 gk104_fifo_init(struct nvkm_fifo *fifo)
 {
@@ -766,6 +794,9 @@ gk104_fifo_init(struct nvkm_fifo *fifo)
 
 	nvkm_wr32(device, 0x002100, 0xffffffff);
 	nvkm_wr32(device, 0x002140, 0x7fffffff);
+
+	if (gk104_fifo_clkgate_supported(device))
+		nvkm_therm_clkgate_init(device->therm, gk104_fifo_clkgate_pack);
 }
 
 int
