@@ -62,3 +62,8 @@ In addition to the upstream and community patches, this project includes custom 
 - **Video Encoding:** Adds video encoding support. tested in obs and brave browser 
 - **BLGC / SLGC:** Adds support for BLGC and SLCG power-management features.in my card it make idle power usage from 15 - 16w  to 12-15 w
 - **Reclocking Stability:** Aims to eliminate flickering during GPU reclocking. tested on card 
+-  `gpu_busy_percent` - peak of GR/FB/VDEC/CE/VENC; now includes NVENC.
+- `gpu_busy_detail` - `gr:%u fb:%u vdec:%u ce:%u venc:%u`.
+- `video_decode_percent` - `PVLD | PPDEC | PPPP` busy percentage.
+- `video_encode_percent` - `PVENC0` busy percentage.
+- `mem_info_vram_total`, `mem_info_vram_used`.
