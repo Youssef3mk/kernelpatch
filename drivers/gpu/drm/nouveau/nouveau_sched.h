@@ -98,6 +98,7 @@ void nouveau_job_free(struct nouveau_job *job);
 
 struct nouveau_sched {
 	struct drm_gpu_scheduler base;
+	struct rcu_head rcu;
 	struct drm_sched_entity entity;
 	struct workqueue_struct *wq;
 	struct mutex mutex;
@@ -114,6 +115,5 @@ struct nouveau_sched {
 int nouveau_sched_create(struct nouveau_sched **psched, struct nouveau_drm *drm,
 			 struct workqueue_struct *wq, u32 credit_limit);
 void nouveau_sched_destroy(struct nouveau_sched **psched);
-void nouveau_sched_wait_idle(struct nouveau_sched *sched);
 
 #endif

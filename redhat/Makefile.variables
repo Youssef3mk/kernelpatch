@@ -66,12 +66,12 @@ DISTRO ?=
 # This overrides CONFIG_WERROR to 'y' for all arches.  RHEL requires this variable to be set.
 ENABLE_WERROR ?=
 
-# Pattern to match merge commits whose reachable commits should be excluded from changelog entirely.
+# Pattern to match merge commits whose merged commits (second parent) should be excluded from changelog entirely.
 # Example: CHANGELOG_EXCLUDE_REFS_PATTERN = ^Merge tag \S\+ into main
 # Empty value means nothing is excluded.
 CHANGELOG_EXCLUDE_REFS_PATTERN ?=
 
-# Pattern to match merge commits whose reachable commits' JIRAs should be excluded from the Resolves: line.
+# Pattern to match merge commits whose merged commits' (second parent) JIRAs should be excluded from the Resolves: line.
 # Example: RESOLVES_EXCLUDE_REFS_PATTERN = ^Merge tag \S\+ into main
 # Empty value means nothing is excluded.
 RESOLVES_EXCLUDE_REFS_PATTERN ?=
@@ -177,7 +177,7 @@ SPECPACKAGE_REBUILD ?=
 # should be tracked in a local branch. This would be "master" for the
 # Linus master branch or linux-5.x.y for a stable branch. It can also be
 # any other upstream you have added as a branch locally.
-UPSTREAM_BRANCH ?= arkify-upstream-stable-7.2
+UPSTREAM_BRANCH ?= arkify-upstream-stable-7.3
 
 # If VERSION_ON_UPSTREAM is set, the versioning of the rpm package is based
 # on a branch tracking upstream. This allows for generating rpms

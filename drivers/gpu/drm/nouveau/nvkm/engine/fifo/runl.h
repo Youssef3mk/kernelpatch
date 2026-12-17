@@ -94,7 +94,6 @@ struct nvkm_runl {
 	struct work_struct work;
 	atomic_t rc_triggered;
 	atomic_t rc_pending;
-	bool wedged;
 
 	struct list_head head;
 };
