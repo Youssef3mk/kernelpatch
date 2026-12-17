@@ -27,7 +27,7 @@ nouveau.config=NvGrUseFW=1 nouveau.config=NvPmEnableGating=1
 
 ## 3. Included Patches
 
-These [patches](https://github.com/Youssef3mk/kernelpatch/tree/91091f6f028ab6f5a4a83212e5bf375e35de4ab3/patches) also incorporate modifications and fixes from the following projects:
+These [patches](https://github.com/Youssef3mk/kernelpatch/tree/f761dcec37cf26af1bf1f24059293e22a6fe2f2e/patches) also incorporate modifications and fixes from the following projects:
 
 ### 3.1 Nouveau DKMS project 
 
