@@ -61,20 +61,12 @@ gk104_fb_clkgate_blcg_init_bcast_0[] = {
 	{}
 };
 
-static const struct nvkm_therm_clkgate_init
-gk104_fb_clkgate_slcg_init_aux_0[] = {
-	{ 0x13cbe8, 1, 0x10a40000 },
-	{ 0x13cbec, 1, 0xff053977 },
-	{}
-};
-
 static const struct nvkm_therm_clkgate_pack
 gk104_fb_clkgate_pack[] = {
 	{ gk104_fb_clkgate_blcg_init_unk_0 },
 	{ gk104_fb_clkgate_blcg_init_vm_0 },
 	{ gk104_fb_clkgate_blcg_init_main_0 },
 	{ gk104_fb_clkgate_blcg_init_bcast_0 },
-	{ gk104_fb_clkgate_slcg_init_aux_0 },
 	{}
 };
 
