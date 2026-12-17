@@ -3,7 +3,8 @@ srpm:
 	git config user.email "fedora@leemhuis.info"
 	git config user.name "Thorsten Leemhuis"
 	.copr/deepen_gittree.sh
-
+	git branch -f arkify-upstream-stable-7.3 HEAD || true
+	git tag -f v7.3.9 HEAD || true
 	# set UPSTREAMBUILD_GIT_ONLY=0 to include date in %release when building snapshot
 	make NO_CONFIGCHECKS=1 DIST=.fc41 UPSTREAMBUILD_GIT_ONLY=0 dist-srpm || \
 	make NO_CONFIGCHECKS=1 DIST=.fc41 UPSTREAMBUILD_GIT_ONLY=0 LOCALVERSION=.local dist-srpm
