@@ -129,13 +129,6 @@ modules.order
 /include/generated/
 /arch/*/include/generated/
 
-# stgit generated dirs
-patches-*
-
-# quilt's files
-patches
-series
-
 # ctags files
 tags
 !tags/

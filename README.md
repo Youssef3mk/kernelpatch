@@ -45,12 +45,12 @@ Includes:
 
 ### 3.3 Nouveau Kernel Video Decode Fixes
 
-Patch series: [Linux Kernel Nouveau Mailing List](https://lore.kernel.org/nouveau/20260913201225.5975-1-or.pajula@gmail.com/)0002-video_deoce_gk104_fix.patch
+Patch series: [Linux Kernel Nouveau Mailing List](https://lore.kernel.org/nouveau/20260913201225.5975-1-or.pajula@gmail.com/) 0002-video_deoce_gk104_fix.patch
 
 Includes:
 - Kernel-side video decoding fixes.
 
-## 4. Custom AI-Assisted Patches 0003_free_flick_video_encode_blgc_slcg_gk104.patch
+## 4. Custom AI-Assisted Patches  0003_free_flick_video_encode_blgc_slcg_gk104.patch
 
 In addition to the upstream and community patches, this project includes custom patches developed with AI assistance.
 
