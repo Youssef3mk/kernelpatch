@@ -27,7 +27,7 @@ nouveau.config=NvGrUseFW=1 nouveau.config=NvPmEnableGating=1
 
 ## 3. Included Patches
 
-These [patches](https://github.com/Youssef3mk/kernelpatch/tree/main/patches) also incorporate modifications and fixes from the following projects:
+These [patches](https://github.com/Youssef3mk/kernelpatch/tree/badccb0fbfe2700e86eaeb9aa746bcce4cb7ed83/patches) also incorporate modifications and fixes from the following projects:
 
 ### 3.1 Nouveau DKMS project 
 
@@ -36,13 +36,15 @@ Repository: [Twilight0/nouveau-dkms](https://github.com/Twilight0/nouveau-dkms) 
 Includes improvements for:
 - GPU usage monitoring.
 - VRAM usage monitoring.
+- other Twilight0 fixes unrelated to gk104 
 
 ### 3.2 Mesa Nouveau Fixes
 
-Repository: [francesco-stimola/mesa-nouveau-fixes](https://github.com/francesco-stimola/mesa-nouveau-fixes)
-
+Repository: [mesa-nouveau-fixes](https://github.com/Youssef3mk/mesa-git/tree/7154f9f0da52662d55f5a16d8b7c64bcbd02f137) 
 Includes:
-- Mesa video decoding fixes.
+- Mesa video decoding fixes. from  [francesco-stimola/mesa-nouveau-fixes](https://github.com/francesco-stimola/mesa-nouveau-fixes)  
+- Mesa video encoding backend vaapi and opencl and nir fixes for gk104 
+
 
 ### 3.3 Nouveau Kernel Video Decode Fixes
 
