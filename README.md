@@ -1,4 +1,4 @@
-# Nouveau Kernel Patches
+# Nouveau Kernel Patches BETA Use at your own risk also this is full ai patches i am not have experience with kernel or mesa it is personal project  
 
 A collection of custom patches for the Nouveau NVIDIA open-source driver, adding and improving GPU functionality.
 ## gpu traces : 
@@ -27,7 +27,7 @@ nouveau.config=NvGrUseFW=1 nouveau.config=NvPmEnableGating=1
 
 ## 3. Included Patches
 
-These [patches](https://github.com/Youssef3mk/kernelpatch/tree/f761dcec37cf26af1bf1f24059293e22a6fe2f2e/patches) also incorporate modifications and fixes from the following projects:
+These [patches](https://github.com/Youssef3mk/kernelpatch/patches) also incorporate modifications and fixes from the following projects:
 
 ### 3.1 Nouveau DKMS project 
 
@@ -36,11 +36,12 @@ Repository: [Twilight0/nouveau-dkms](https://github.com/Twilight0/nouveau-dkms) 
 Includes improvements for:
 - GPU usage monitoring.
 - VRAM usage monitoring.
-- other Twilight0 fixes unrelated to gk104 
+- drm_show_fdinfo
+- other Twilight0 fixes unrelated to gk104  removed  
 
 ### 3.2 Mesa Nouveau Fixes
 
-Repository: [mesa-nouveau-fixes](https://github.com/Youssef3mk/mesa-git/tree/7154f9f0da52662d55f5a16d8b7c64bcbd02f137) 
+Repository: [mesa-nouveau-fixes](https://github.com/Youssef3mk/mesa-git/) 
 Includes:
 - Mesa video decoding fixes. from  [francesco-stimola/mesa-nouveau-fixes](https://github.com/francesco-stimola/mesa-nouveau-fixes)  
 - Mesa video encoding backend vaapi and opencl and nir fixes for gk104 
@@ -53,7 +54,7 @@ Patch series: [Linux Kernel Nouveau Mailing List](https://lore.kernel.org/nouvea
 Includes:
 - Kernel-side video decoding fixes.
 
-## 4. Custom AI-Assisted Patches  0003_free_flick_video_encode_blgc_slcg_gk104.patch
+## 4. Custom AI-Assisted Patches  0003_video_encode_blgc_slcg_gk104.patch  and free_flick.patch 
 
 In addition to the upstream and community patches, this project includes custom patches developed with AI assistance.
 
