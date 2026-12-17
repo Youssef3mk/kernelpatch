@@ -1,0 +1,3090 @@
+diff --git a/.copr/Makefile b/.copr/Makefile
+index 32c23e882..2d37eb19f 100644
+--- a/.copr/Makefile
++++ b/.copr/Makefile
+@@ -3,7 +3,7 @@ srpm:
+ 	git config user.email "fedora@leemhuis.info"
+ 	git config user.name "Thorsten Leemhuis"
+ 	git branch -f arkify-upstream-stable-7.2 HEAD || true
+-	git tag -f v7.2.15 HEAD || true
++	git tag -f v7.2.34 HEAD || true
+ 
+ 	make NO_CONFIGCHECKS=1 DIST=.fc41 UPSTREAMBUILD_GIT_ONLY=0 dist-srpm || \
+ 	make NO_CONFIGCHECKS=1 DIST=.fc41 UPSTREAMBUILD_GIT_ONLY=0 LOCALVERSION=.local dist-srpm
+diff --git a/Makefile b/Makefile
+index 4b4d132c8..cf25191b0 100644
+--- a/Makefile
++++ b/Makefile
+@@ -1,7 +1,7 @@
+ # SPDX-License-Identifier: GPL-2.0
+ VERSION = 7
+ PATCHLEVEL = 2
+-SUBLEVEL = 15
++SUBLEVEL = 34
+ EXTRAVERSION =
+ NAME = Baby Opossum Posse
+ 
+diff --git a/README.md b/README.md
+index faae52efc..a131d7b7f 100644
+--- a/README.md
++++ b/README.md
+@@ -1 +1,61 @@
+-# kernelpatch
++# Nouveau Kernel Patches
++
++A collection of custom patches for the Nouveau NVIDIA open-source driver, adding and improving GPU functionality.
++
++## 1. Firmware
++
++Place the GK104 firmware files in:
++
++```bash
++/lib/firmware/nouveau/
++```
++
++**GK104 Firmware**
++
++Includes firmware required for video encoding support.
++
++[Download GK104 Firmware](https://drive.google.com/file/d/1UH4IzzFsqT2GBo8LitySuaU2qqRyklZF/view?usp=sharing)
++
++## 2. GK104 Configuration
++
++Enable the following Nouveau options:
++
++```bash
++nouveau.config=NvGrUseFW=1 nouveau.config=NvPmEnableGating=1
++```
++
++## 3. Included Patches
++
++These patches also incorporate modifications and fixes from the following projects:
++
++### 3.1 Nouveau DKMS project 
++
++Repository: [Twilight0/nouveau-dkms](https://github.com/Twilight0/nouveau-dkms)
++
++Includes improvements for:
++- GPU usage monitoring.
++- VRAM usage monitoring.
++
++### 3.2 Mesa Nouveau Fixes
++
++Repository: [francesco-stimola/mesa-nouveau-fixes](https://github.com/francesco-stimola/mesa-nouveau-fixes)
++
++Includes:
++- Mesa video decoding fixes.
++
++### 3.3 Nouveau Kernel Video Decode Fixes
++
++Patch series: [Linux Kernel Nouveau Mailing List](https://lore.kernel.org/nouveau/20260913201225.5975-1-or.pajula@gmail.com/)
++
++Includes:
++- Kernel-side video decoding fixes.
++
++## 4. Custom AI-Assisted Patches
++
++In addition to the upstream and community patches, this project includes custom patches developed with AI assistance.
++
++### Main Improvements
++
++- **Video Encoding:** Adds video encoding support. tested in obs and brave browser 
++- **BLGC / SLGC:** Adds support for BLGC and SLCG power-management features.in my card it make idle power usage from 15 - 16w  to 12-15 w
++- **Reclocking Stability:** Aims to eliminate flickering during GPU reclocking. tested on card 
+diff --git a/drivers/gpu/drm/nouveau/TODO.md b/drivers/gpu/drm/nouveau/TODO.md
+new file mode 100644
+index 000000000..b16dbb08f
+--- /dev/null
++++ b/drivers/gpu/drm/nouveau/TODO.md
+@@ -0,0 +1,130 @@
++# GK104 BLCG / SLCG
++
++- The existing BLCG GR/FB tables and PXBAR/CE auxiliary writes were decoded
++  from NVIDIA 390.157's `nv-kernel.o_binary`. The older K3100M trace is
++  incomplete and from driver 340. The supplied 390.157 `mmiotrace.log` is
++  from PCI device `10de:11b6` and provides runtime evidence; it showed
++  `0x08e000` written as `0x4142` rather than the decoded constant `0x42`.
++- The decoded RM SLCG records use `{register, value, mask}`. The shared
++  initializer preserves old full writes when `mask` is zero and uses masked
++  writes otherwise. Runtime trace comparison found GR SLCG auxiliary values
++  that differed from the decoded table constants; the observed 390 values are
++  now used for the writes captured in the trace.
++- The adjacent direct-write SLCG block has 108 decoded RM records. The 390
++  trace confirms `0x13cbe8 = 0x10a40000`, now restored in the FB SLCG auxiliary
++  table. `0x13cc08` and `0x419fc0` remain omitted because they were reported
++  faulting and have no corresponding write in this trace.
++- The runtime trace also showed GR SLCG auxiliary writes
++  `0x13c810 = 0x10a40000` and `0x13c814 = 0xff053977`, now added to the source.
++- For the trace-only hardware test, 29 table entries with no write in this
++  capture were removed, including all 21 masked entries. The remaining 183
++  expanded table addresses all have trace writes with matching values.
++- The repeated `0x100c10` fault is from the existing
++  `gf100_fb_sysmem_flush_page_init()` path, not a BLCG/SLCG table entry;
++  investigate separately.
++- Runtime validation reported by the K3100M owner: `NvPmEnableGating` and the
++  GK104 BLCG/SLCG patch have been tested in daily use and are stable. At the
++  lowest clock state, reported idle power changed from 15.5–16 W before the
++  patch to 12.2–15 W after it, varying with load. Some extracted MMIO writes
++  produced warnings without visible crashes and were removed; do not restore
++  them without further evidence.
++
++## Engine review against the GK104 traces
++
++Two captures are used: `decode_and_x11_desktop_mmiotrace.log` (NVIDIA 340,
++desktop/decode) and `nvenc_mmiotrace.txt` (NVIDIA 390.157, NVENC). Both are
++PCI device `10de:11b6`. Addresses below are BAR0 offsets; trace addresses are
++`0xf4000000 + offset`.
++
++- GR (`0x400000`): the existing BLCG/SLCG tables match the init writes in both
++  captures, including the auxiliary SLCG registers.
++- PBUS (`0x001000`): both captures write `NV_PBUS_EXT_CG` (`0x001c00`) as
++  `0x42` right after the bus interrupt setup and before the BAR registers.
++  This is PBUS's own idle clock gating (`IDLE_CG_DLY_CNT = 2`,
++  `IDLE_CG_EN = 1`), not a PGRAPH auxiliary register.  It is now programmed by
++  `gf100_bus_init()` when clock gating is enabled, for the same
++  GK104/106/107 chipset range as the FIFO gating.
++- FB (`0x100000`): the existing BLCG/SLCG tables match the init writes,
++  including `0x100d10 = 0xc244`, `0x100d30 = 0xc242`, `0x100c98 = 0x242` and
++  the `0x17e0xx` broadcast entries.
++- FIFO (`0x002000`, runq `0x040000`-`0x044000`): both captures program three
++  clock-gating registers that Nouveau did not:
++  - `0x0026a0` (`CHSW_BLKCG`) = `0x0000c242`
++  - `0x0026a4` (`RLP_BLKCG`)  = `0x0000c242`
++  - `0x040130 + runq * 0x2000` (`PSUBFIFO UNK130_JOE`) = `0x0000c242`
++  These are now applied during FIFO init for GK104/GK106/GK107, gated by
++  `NvPmEnableGating`. GK110 shares this FIFO code but is excluded until its
++  values are validated. The RM runq sequence also clears the
++  LBREQ/LBDAT_TIMEOUT bits in `0x04013c` and `0x04010c` (`0xfffff6ff` instead
++  of Nouveau's `0xfffffeff`). That difference is left alone here: it disables
++  diagnostic interrupt sources and is not needed for clock gating. `0x002528`
++  (`INTR_EN_NRHOST`) is also deliberately not programmed because Nouveau has
++  no handler for that vector.
++- CE (`0x104000`-`0x106000`): the captures contain no CE init table, only
++  CE-specific interrupt/idle registers. CE is bound through FIFO; there is no
++  separate CE gating block to restore.
++- NVENC (`0x1c2000`): `gk104_nvenc_init()` matches the trace writes exactly
++  (`0x040`, `0x084`, `0x014`, `0xf28`, `0x010/0x01c`, ...). No change.
++- VLD/PPDEC/PPPP (`0x084000`-`0x086000`): no BLCG/SLCG writes in either
++  capture. Decode programming is intentionally untouched.
++- PDISP (`0x610000`): the init sequence matches `gf119_disp_init()`; the
++  remaining writes are runtime supervisor/modeset writes. No missing gating
++  registers.
++- PXBAR (`0x13b000`): `0x13c054/0x13c0d4/0x13c154/0x13c1d4` toggle
++  `1 -> 0 -> 1` during init and again around modeset activity. These are
++  dynamic partition controls, not static BLCG, and are not programmed.
++
++A scan of all init-window writes with the common gating values
++(`0x42/0x44/0x45/0x7f/0x242/0xc242/0xc244/0x4046`) found hits only in GR, FB,
++FIFO, PBUS, PXBAR and PPCI/auxiliary ranges already covered by the existing
++tables. PBUS `NV_PBUS_EXT_CG` (`0x001c00`) was the one uncovered hit and is now
++programmed in bus init; FIFO was the only engine with a missing static gating
++block.
++
++## Sysfs telemetry
++
++Registered on the PCI device (for example
++`/sys/class/drm/card0/device/`):
++
++- `gpu_busy_percent` - peak of GR/FB/VDEC/CE/VENC; now includes NVENC.
++- `gpu_busy_detail` - `gr:%u fb:%u vdec:%u ce:%u venc:%u`.
++- `video_decode_percent` - `PVLD | PPDEC | PPPP` busy percentage.
++- `video_encode_percent` - `PVENC0` busy percentage.
++- `mem_info_vram_total`, `mem_info_vram_used`.
++
++The implementation uses the PDaemon PPWR counters at `0x10a504`-`0x10a55c`.
++Counter 0 is a free-running reference (mode 3); counters 1..5 are busy
++counters (mode 2) with masks GR `0x1`, FB `0x80`, VDEC `0x70`, CE `0x380000`
++(`PCOPY0/1/2`) and VENC `0x20000` (`PVENC0`, confirmed by both traces). RM
++programs `0x380001` for GR and all three copy engines in one slot; the driver
++keeps them separate. Values are
++percentages over the interval since the previous read. The first read and any
++read after more than 5 seconds of idle or resume return 0 while re-priming, so
++monitoring tools should sample at most once per second. The counters are
++31-bit and wrap after roughly 5.3-10.6 seconds depending on the PPWR clock,
++which is why the re-prime window is deliberately short; extending it requires
++a wrap-safe 64-bit extension.
++
++Decode sampling only observes the existing decode engines; it does not alter
++decode programming.
++
++## Remaining power-management follow-up
++
++- [ ] Compare Nouveau and NVIDIA 390 power under matching display, AC/battery,
++  workload, P-state, and measurement conditions; record effective clocks,
++  PCIe link speed, temperature, and fan speed.
++- [ ] Investigate the remaining 12.2–15 W draw at the lowest state and identify
++  which clocks, link state, or workload account for the variation.
++- [ ] Test the trace-only BLCG/SLCG tables for stability, power, and Nouveau
++  warnings; the removed entries may belong to paths not exercised in this
++  capture.
++- [ ] Verify GK104 thermal downclock and fan response at the VBIOS thresholds;
++  distinguish Nouveau software actions from hardware thermal safeguards.
++- [ ] Test the new FIFO and PBUS `EXT_CG` gating writes with
++  `NvPmEnableGating` on the K3100M: idle power, suspend/resume, long-run
++  encode/decode, and context-switch stability.
++- [ ] Validate `video_encode_percent` with an `h264_nvenc` encode and
++  `video_decode_percent` with a decode workload; confirm both stay at 0 when
++  the engines are idle.
++- [ ] Decide whether cumulative busy-time nodes are needed in addition to the
++  instantaneous percentages.
+diff --git a/drivers/gpu/drm/nouveau/include/nvif/class.h b/drivers/gpu/drm/nouveau/include/nvif/class.h
+index ff6823cb2..2ac3f9747 100644
+--- a/drivers/gpu/drm/nouveau/include/nvif/class.h
++++ b/drivers/gpu/drm/nouveau/include/nvif/class.h
+@@ -236,6 +236,8 @@
+ #define G98_MSPPP                                                    0x000088b3
+ #define GF100_MSPPP                                                  0x000090b3
+ 
++#define GK104_NVENC                                                  0x000090b7
++
+ #define G98_SEC                                                      0x000088b4
+ 
+ #define GT212_DMA                                                    0x000085b5
+diff --git a/drivers/gpu/drm/nouveau/include/nvkm/engine/mspdec.h b/drivers/gpu/drm/nouveau/include/nvkm/engine/mspdec.h
+index ac8f08ce1..7024ba6e3 100644
+--- a/drivers/gpu/drm/nouveau/include/nvkm/engine/mspdec.h
++++ b/drivers/gpu/drm/nouveau/include/nvkm/engine/mspdec.h
+@@ -6,4 +6,5 @@ int g98_mspdec_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct
+ int gt215_mspdec_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ int gf100_mspdec_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ int gk104_mspdec_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
++int nve4_mspdec_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ #endif
+diff --git a/drivers/gpu/drm/nouveau/include/nvkm/engine/msppp.h b/drivers/gpu/drm/nouveau/include/nvkm/engine/msppp.h
+index 81c2b6f0a..756c2c352 100644
+--- a/drivers/gpu/drm/nouveau/include/nvkm/engine/msppp.h
++++ b/drivers/gpu/drm/nouveau/include/nvkm/engine/msppp.h
+@@ -5,4 +5,5 @@
+ int g98_msppp_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ int gt215_msppp_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ int gf100_msppp_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
++int gk104_msppp_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ #endif
+diff --git a/drivers/gpu/drm/nouveau/include/nvkm/engine/msvld.h b/drivers/gpu/drm/nouveau/include/nvkm/engine/msvld.h
+index 2d5fa961b..d2a6fd8f8 100644
+--- a/drivers/gpu/drm/nouveau/include/nvkm/engine/msvld.h
++++ b/drivers/gpu/drm/nouveau/include/nvkm/engine/msvld.h
+@@ -7,4 +7,5 @@ int gt215_msvld_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struc
+ int mcp89_msvld_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ int gf100_msvld_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ int gk104_msvld_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
++int nve4_msvld_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ #endif
+diff --git a/drivers/gpu/drm/nouveau/include/nvkm/engine/nvenc.h b/drivers/gpu/drm/nouveau/include/nvkm/engine/nvenc.h
+index 1f6eef13f..3a560daab 100644
+--- a/drivers/gpu/drm/nouveau/include/nvkm/engine/nvenc.h
++++ b/drivers/gpu/drm/nouveau/include/nvkm/engine/nvenc.h
+@@ -12,5 +12,6 @@ struct nvkm_nvenc {
+ };
+ 
+ int gm107_nvenc_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_nvenc **);
++int gk104_nvenc_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_nvenc **);
+ int tu102_nvenc_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_nvenc **);
+ #endif
+diff --git a/drivers/gpu/drm/nouveau/include/nvkm/subdev/therm.h b/drivers/gpu/drm/nouveau/include/nvkm/subdev/therm.h
+index bd04f4927..d011777d7 100644
+--- a/drivers/gpu/drm/nouveau/include/nvkm/subdev/therm.h
++++ b/drivers/gpu/drm/nouveau/include/nvkm/subdev/therm.h
+@@ -50,6 +50,7 @@ struct nvkm_therm_clkgate_init {
+ 	u32 addr;
+ 	u8  count;
+ 	u32 data;
++	u32 mask; /* Zero means a full write. */
+ };
+ 
+ struct nvkm_therm_clkgate_pack {
+diff --git a/drivers/gpu/drm/nouveau/nouveau_abi16.c b/drivers/gpu/drm/nouveau/nouveau_abi16.c
+index 201997254..f9fc7a44d 100644
+--- a/drivers/gpu/drm/nouveau/nouveau_abi16.c
++++ b/drivers/gpu/drm/nouveau/nouveau_abi16.c
+@@ -38,6 +38,8 @@
+ #include "nouveau_vmm.h"
+ #include "nouveau_sched.h"
+ 
++#define NOUVEAU_FIFO_ENGINE_NVENC 0x400
++
+ static struct nouveau_abi16 *
+ nouveau_abi16(struct drm_file *file_priv)
+ {
+@@ -384,6 +386,9 @@ nouveau_abi16_ioctl_channel_alloc(ABI16_IOCTL_ARGS)
+ 			case NOUVEAU_FIFO_ENGINE_BSP:
+ 				engine = NV_DEVICE_HOST_RUNLIST_ENGINES_MSVLD;
+ 				break;
++			case NOUVEAU_FIFO_ENGINE_NVENC:
++				engine = NV_DEVICE_HOST_RUNLIST_ENGINES_NVENC;
++				break;
+ 			case NOUVEAU_FIFO_ENGINE_CE:
+ 				engine = NV_DEVICE_HOST_RUNLIST_ENGINES_CE;
+ 				break;
+diff --git a/drivers/gpu/drm/nouveau/nouveau_drm.c b/drivers/gpu/drm/nouveau/nouveau_drm.c
+index fd650cc00..caae56d89 100644
+--- a/drivers/gpu/drm/nouveau/nouveau_drm.c
++++ b/drivers/gpu/drm/nouveau/nouveau_drm.c
+@@ -595,11 +595,20 @@ nouveau_parent = {
+ #define NOUVEAU_PPWR_IDLE_COUNT(i) (0x10a508 + ((i) * 0x10))
+ #define NOUVEAU_PPWR_IDLE_CTRL(i)  (0x10a50c + ((i) * 0x10))
+ 
+-static const u32 nouveau_ppwr_engine_masks[4] = {
+-	0x00000001, /* GR: PGRAPH 3D / Compute */
+-	0x00000080, /* FB: Memory controller */
+-	0x00000070, /* VDEC: MSPDEC | MSVLD | MSPPP */
+-	0x00180000, /* CE: Copy Engine 0 | Copy Engine 1 */
++enum {
++	NOUVEAU_PPWR_GR = 0,
++	NOUVEAU_PPWR_FB,
++	NOUVEAU_PPWR_VDEC,
++	NOUVEAU_PPWR_CE,
++	NOUVEAU_PPWR_VENC,
++};
++
++static const u32 nouveau_ppwr_engine_masks[NOUVEAU_HW_BUSY_ENGINES] = {
++	[NOUVEAU_PPWR_GR]   = 0x00000001, /* PGRAPH 3D / Compute */
++	[NOUVEAU_PPWR_FB]   = 0x00000080, /* Memory controller */
++	[NOUVEAU_PPWR_VDEC] = 0x00000070, /* MSPDEC | MSVLD | MSPPP */
++	[NOUVEAU_PPWR_CE]   = 0x00380000, /* Copy Engine 0 | 1 | 2 */
++	[NOUVEAU_PPWR_VENC] = 0x00020000, /* NVENC 0 */
+ };
+ 
+ static void
+@@ -613,8 +622,8 @@ nouveau_hw_busy_arm_locked(struct nouveau_drm *drm, struct nvkm_device *device)
+ 	ctrl = nvkm_rd32(device, NOUVEAU_PPWR_IDLE_CTRL(0));
+ 	nvkm_wr32(device, NOUVEAU_PPWR_IDLE_CTRL(0), (ctrl & ~0x3U) | 0x3U);
+ 
+-	/* Slots 1..4: per-engine busy cycle counters (mode 2 = BUSY) */
+-	for (i = 0; i < 4; i++) {
++	/* Slots 1..5: per-engine busy cycle counters (mode 2 = BUSY) */
++	for (i = 0; i < ARRAY_SIZE(nouveau_ppwr_engine_masks); i++) {
+ 		nvkm_wr32(device, NOUVEAU_PPWR_IDLE_MASK(i + 1),
+ 			  nouveau_ppwr_engine_masks[i]);
+ 		ctrl = nvkm_rd32(device, NOUVEAU_PPWR_IDLE_CTRL(i + 1));
+@@ -627,16 +636,16 @@ nouveau_hw_busy_arm_locked(struct nouveau_drm *drm, struct nvkm_device *device)
+ }
+ 
+ static void
+-nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
++nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[NOUVEAU_HW_BUSY_ENGINES])
+ {
+ 	struct drm_device *dev = drm->dev;
+ 	struct nvkm_device *device = nvxx_device(drm);
+ 	unsigned long flags;
+ 	u64 now_ns;
+-	u32 ref, cnt[4], delta_ref;
++	u32 ref, cnt[NOUVEAU_HW_BUSY_ENGINES], delta_ref;
+ 	int i;
+ 
+-	memset(out_pct, 0, 4);
++	memset(out_pct, 0, NOUVEAU_HW_BUSY_ENGINES);
+ 	if (device->card_type < NV_C0 || !device->pmu)
+ 		return;
+ 	if (pm_runtime_suspended(dev->dev))
+@@ -653,7 +662,7 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
+ 
+ 	now_ns = ktime_get_mono_fast_ns();
+ 	ref = nvkm_rd32(device, NOUVEAU_PPWR_IDLE_COUNT(0)) & 0x7fffffffU;
+-	for (i = 0; i < 4; i++)
++	for (i = 0; i < NOUVEAU_HW_BUSY_ENGINES; i++)
+ 		cnt[i] = nvkm_rd32(device, NOUVEAU_PPWR_IDLE_COUNT(i + 1)) & 0x7fffffffU;
+ 
+ 	/* Re-prime on first sample or after >5 s idle / S3 resume so the 31-bit
+@@ -663,7 +672,7 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
+ 	    (now_ns - drm->hw_busy_last_ns) > 5ULL * NSEC_PER_SEC) {
+ 		drm->hw_busy_last_ref = ref;
+ 		drm->hw_busy_last_ns = now_ns;
+-		for (i = 0; i < 4; i++)
++		for (i = 0; i < NOUVEAU_HW_BUSY_ENGINES; i++)
+ 			drm->hw_busy_last_cnt[i] = cnt[i];
+ 		memset(drm->hw_busy_last_pct, 0, sizeof(drm->hw_busy_last_pct));
+ 		drm->hw_busy_primed = true;
+@@ -675,7 +684,7 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
+ 	if (delta_ref >= 50000U) {
+ 		bool reset = false;
+ 
+-		for (i = 0; i < 4; i++) {
++		for (i = 0; i < NOUVEAU_HW_BUSY_ENGINES; i++) {
+ 			u32 delta_cnt = (cnt[i] - drm->hw_busy_last_cnt[i]) & 0x7fffffffU;
+ 
+ 			if (delta_cnt > delta_ref + (delta_ref >> 4)) {
+@@ -685,10 +694,10 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
+ 		}
+ 		if (reset) {
+ 			memset(drm->hw_busy_last_pct, 0, sizeof(drm->hw_busy_last_pct));
+-			for (i = 0; i < 4; i++)
++			for (i = 0; i < NOUVEAU_HW_BUSY_ENGINES; i++)
+ 				drm->hw_busy_last_cnt[i] = cnt[i];
+ 		} else {
+-			for (i = 0; i < 4; i++) {
++			for (i = 0; i < NOUVEAU_HW_BUSY_ENGINES; i++) {
+ 				u32 delta_cnt = (cnt[i] - drm->hw_busy_last_cnt[i]) & 0x7fffffffU;
+ 				u32 pct = (u32)div64_u64((u64)delta_cnt * 100ULL, delta_ref);
+ 
+@@ -699,7 +708,7 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[4])
+ 		drm->hw_busy_last_ref = ref;
+ 		drm->hw_busy_last_ns = now_ns;
+ 	}
+-	memcpy(out_pct, drm->hw_busy_last_pct, 4);
++	memcpy(out_pct, drm->hw_busy_last_pct, NOUVEAU_HW_BUSY_ENGINES);
+ 	spin_unlock_irqrestore(&drm->hw_busy_lock, flags);
+ }
+ 
+@@ -707,11 +716,11 @@ static ssize_t
+ gpu_busy_percent_show(struct device *dev, struct device_attribute *attr, char *buf)
+ {
+ 	struct nouveau_drm *drm = dev_get_drvdata(dev);
+-	u8 pct[4], peak = 0;
++	u8 pct[NOUVEAU_HW_BUSY_ENGINES], peak = 0;
+ 	int i;
+ 
+ 	nouveau_hw_busy_sample(drm, pct);
+-	for (i = 0; i < 4; i++) {
++	for (i = 0; i < NOUVEAU_HW_BUSY_ENGINES; i++) {
+ 		if (pct[i] > peak)
+ 			peak = pct[i];
+ 	}
+@@ -723,14 +732,38 @@ static ssize_t
+ gpu_busy_detail_show(struct device *dev, struct device_attribute *attr, char *buf)
+ {
+ 	struct nouveau_drm *drm = dev_get_drvdata(dev);
+-	u8 pct[4];
++	u8 pct[NOUVEAU_HW_BUSY_ENGINES];
+ 
+ 	nouveau_hw_busy_sample(drm, pct);
+-	return sysfs_emit(buf, "gr:%u fb:%u vdec:%u ce:%u\n",
+-			  pct[0], pct[1], pct[2], pct[3]);
++	return sysfs_emit(buf, "gr:%u fb:%u vdec:%u ce:%u venc:%u\n",
++			  pct[NOUVEAU_PPWR_GR], pct[NOUVEAU_PPWR_FB],
++			  pct[NOUVEAU_PPWR_VDEC], pct[NOUVEAU_PPWR_CE],
++			  pct[NOUVEAU_PPWR_VENC]);
+ }
+ static DEVICE_ATTR_RO(gpu_busy_detail);
+ 
++static ssize_t
++video_decode_percent_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct nouveau_drm *drm = dev_get_drvdata(dev);
++	u8 pct[NOUVEAU_HW_BUSY_ENGINES];
++
++	nouveau_hw_busy_sample(drm, pct);
++	return sysfs_emit(buf, "%u\n", pct[NOUVEAU_PPWR_VDEC]);
++}
++static DEVICE_ATTR_RO(video_decode_percent);
++
++static ssize_t
++video_encode_percent_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct nouveau_drm *drm = dev_get_drvdata(dev);
++	u8 pct[NOUVEAU_HW_BUSY_ENGINES];
++
++	nouveau_hw_busy_sample(drm, pct);
++	return sysfs_emit(buf, "%u\n", pct[NOUVEAU_PPWR_VENC]);
++}
++static DEVICE_ATTR_RO(video_encode_percent);
++
+ static ssize_t
+ mem_info_vram_total_show(struct device *dev, struct device_attribute *attr, char *buf)
+ {
+@@ -756,6 +789,8 @@ static DEVICE_ATTR_RO(mem_info_vram_used);
+ static struct attribute *nouveau_telemetry_full_attrs[] = {
+ 	&dev_attr_gpu_busy_percent.attr,
+ 	&dev_attr_gpu_busy_detail.attr,
++	&dev_attr_video_decode_percent.attr,
++	&dev_attr_video_encode_percent.attr,
+ 	&dev_attr_mem_info_vram_total.attr,
+ 	&dev_attr_mem_info_vram_used.attr,
+ 	NULL,
+diff --git a/drivers/gpu/drm/nouveau/nouveau_drv.h b/drivers/gpu/drm/nouveau/nouveau_drv.h
+index 9ecb1b484..e0e4f504e 100644
+--- a/drivers/gpu/drm/nouveau/nouveau_drv.h
++++ b/drivers/gpu/drm/nouveau/nouveau_drv.h
+@@ -12,6 +12,9 @@
+ #define DRIVER_MINOR		4
+ #define DRIVER_PATCHLEVEL	0
+ 
++/* GR, FB, VDEC, CE and VENC PPWR busy counters. */
++#define NOUVEAU_HW_BUSY_ENGINES	5
++
+ /*
+  * 1.1.1:
+  * 	- added support for tiled system memory buffer objects
+@@ -298,8 +301,8 @@ struct nouveau_drm {
+ 	spinlock_t hw_busy_lock;
+ 	u64 hw_busy_last_ns;
+ 	u32 hw_busy_last_ref;
+-	u32 hw_busy_last_cnt[4];
+-	u8 hw_busy_last_pct[4];
++	u32 hw_busy_last_cnt[NOUVEAU_HW_BUSY_ENGINES];
++	u8 hw_busy_last_pct[NOUVEAU_HW_BUSY_ENGINES];
+ 	bool hw_busy_primed;
+ 
+ 	/* led management */
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c b/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
+index a965914f1..0139d38cb 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
+@@ -1628,9 +1628,10 @@ nve4_chipset = {
+ 	.dma      = { 0x00000001, gf119_dma_new },
+ 	.fifo     = { 0x00000001, gk104_fifo_new },
+ 	.gr       = { 0x00000001, gk104_gr_new },
+-	.mspdec   = { 0x00000001, gk104_mspdec_new },
+-	.msppp    = { 0x00000001, gf100_msppp_new },
+-	.msvld    = { 0x00000001, gk104_msvld_new },
++	.mspdec   = { 0x00000001, nve4_mspdec_new },
++	.msppp    = { 0x00000001, gk104_msppp_new },
++	.msvld    = { 0x00000001, nve4_msvld_new },
++	.nvenc    = { 0x00000001, gk104_nvenc_new },
+ 	.sw       = { 0x00000001, gf100_sw_new },
+ };
+ 
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c b/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c
+index bbeb33cd9..4b707e8d1 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c
+@@ -31,11 +31,14 @@
+ #include <core/gpuobj.h>
+ #include <subdev/mc.h>
+ #include <subdev/mmu.h>
++#include <subdev/therm.h>
+ #include <subdev/top.h>
+ 
+ #include <nvif/class.h>
+ #include <nvif/if900d.h>
+ 
++static bool gk104_fifo_clkgate_supported(struct nvkm_device *);
++
+ void
+ gk104_chan_stop(struct nvkm_chan *chan)
+ {
+@@ -188,6 +191,8 @@ gk104_ectx_ctor(struct nvkm_engn *engn, struct nvkm_vctx *vctx)
+ 	case NVKM_ENGINE_MSPDEC:
+ 	case NVKM_ENGINE_MSPPP:
+ 	case NVKM_ENGINE_MSVLD:
++	case NVKM_ENGINE_MSENC:
++	case NVKM_ENGINE_NVENC:
+ 		args.priv = 0;
+ 		break;
+ 	default:
+@@ -396,6 +401,11 @@ gk104_runq_init(struct nvkm_runq *runq)
+ 
+ 	gf100_runq_init(runq);
+ 
++	/* PSUBIFIFO clock-gating configuration, as programmed by RM. */
++	if (device->therm && device->therm->clkgating_enabled &&
++	    gk104_fifo_clkgate_supported(device))
++		nvkm_wr32(device, 0x040130 + (runq->id * 0x2000), 0x0000c242);
++
+ 	nvkm_wr32(device, 0x040148 + (runq->id * 0x2000), 0xffffffff); /* HCE.INTR */
+ 	nvkm_wr32(device, 0x04014c + (runq->id * 0x2000), 0xffffffff); /* HCE.INTREN */
+ }
+@@ -754,6 +764,26 @@ gk104_fifo_init_pbdmas(struct nvkm_fifo *fifo, u32 mask)
+ 	nvkm_mask(device, 0x002a04, 0xbfffffff, 0xbfffffff);
+ }
+ 
++static const struct nvkm_therm_clkgate_init
++gk104_fifo_clkgate_blcg_init_main_0[] = {
++	{ 0x0026a0, 1, 0x0000c242 }, /* CHSW_BLKCG */
++	{ 0x0026a4, 1, 0x0000c242 }, /* RLP_BLKCG */
++	{}
++};
++
++static const struct nvkm_therm_clkgate_pack
++gk104_fifo_clkgate_pack[] = {
++	{ gk104_fifo_clkgate_blcg_init_main_0 },
++	{}
++};
++
++/* GK110 shares this FIFO code but has not been validated with these values. */
++static bool
++gk104_fifo_clkgate_supported(struct nvkm_device *device)
++{
++	return device->chipset >= 0x0e0 && device->chipset < 0x0f0;
++}
++
+ void
+ gk104_fifo_init(struct nvkm_fifo *fifo)
+ {
+@@ -764,6 +794,9 @@ gk104_fifo_init(struct nvkm_fifo *fifo)
+ 
+ 	nvkm_wr32(device, 0x002100, 0xffffffff);
+ 	nvkm_wr32(device, 0x002140, 0x7fffffff);
++
++	if (gk104_fifo_clkgate_supported(device))
++		nvkm_therm_clkgate_init(device->therm, gk104_fifo_clkgate_pack);
+ }
+ 
+ int
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/gr/gk104.c b/drivers/gpu/drm/nouveau/nvkm/engine/gr/gk104.c
+index e53ade24a..fcfd8d406 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/gr/gk104.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/gr/gk104.c
+@@ -353,6 +353,120 @@ gk104_clkgate_blcg_init_pxbar_0[] = {
+ 	{}
+ };
+ 
++static const struct nvkm_therm_clkgate_init
++gk104_clkgate_blcg_init_aux_0[] = {
++	{ 0x0884e8, 1, 0x00000044 },
++	{ 0x08e000, 1, 0x00004142 },
++	{}
++};
++
++static const struct nvkm_therm_clkgate_init
++gk104_clkgate_slcg_init_aux_0[] = {
++	{ 0x13c810, 1, 0x10a40000 },
++	{ 0x13c814, 1, 0xff053977 },
++	{ 0x4041f8, 1, 0x10a40000 },
++	{ 0x4041fc, 1, 0xff053977 },
++	{ 0x409898, 1, 0x10140000 },
++	{ 0x40989c, 1, 0xff00000a },
++	{ 0x4078c8, 1, 0x10a40000 },
++	{ 0x4078cc, 1, 0xff053977 },
++	{ 0x406008, 1, 0x10a48800 },
++	{ 0x40600c, 1, 0xff053977 },
++	{ 0x405868, 1, 0x10a40000 },
++	{ 0x40586c, 1, 0xff053977 },
++	{ 0x405914, 1, 0x10a40000 },
++	{ 0x405924, 1, 0xff053977 },
++	{ 0x408048, 1, 0x10a48800 },
++	{ 0x40804c, 1, 0xff053977 },
++	{ 0x407008, 1, 0x10140000 },
++	{ 0x40700c, 1, 0xff00000a },
++	{ 0x405bf8, 1, 0x10a40000 },
++	{ 0x405bfc, 1, 0xff053977 },
++	{ 0x41a898, 1, 0x10140000 },
++	{ 0x41a89c, 1, 0xff00000a },
++	{ 0x418510, 1, 0x10a40000 },
++	{ 0x418514, 1, 0xff053977 },
++	{ 0x418610, 1, 0x10a40000 },
++	{ 0x418614, 1, 0xff053977 },
++	{ 0x418690, 1, 0x10a40000 },
++	{ 0x418694, 1, 0xff053977 },
++	{ 0x418720, 1, 0x10a40000 },
++	{ 0x418724, 1, 0xff053977 },
++	{ 0x418840, 1, 0x10a4a000 },
++	{ 0x418844, 1, 0xff053977 },
++	{ 0x418bc4, 1, 0x10a40000 },
++	{ 0x418bc8, 1, 0xff053977 },
++	{ 0x418978, 1, 0x10a49800 },
++	{ 0x41897c, 1, 0xff053977 },
++	{ 0x418c78, 1, 0x10a48800 },
++	{ 0x418c7c, 1, 0xff053977 },
++	{ 0x418cf8, 1, 0x10a40000 },
++	{ 0x418cfc, 1, 0xff053977 },
++	{ 0x418d78, 1, 0x10a40000 },
++	{ 0x418d7c, 1, 0xff053977 },
++	{ 0x418f14, 1, 0x10a40000 },
++	{ 0x418f18, 1, 0xff053977 },
++	{ 0x418e14, 1, 0x10a40000 },
++	{ 0x418e18, 1, 0xff053977 },
++	{ 0x419030, 1, 0x10a4a800 },
++	{ 0x419050, 1, 0xff053977 },
++	{ 0x4188a0, 1, 0x10a09000 },
++	{ 0x4188bc, 1, 0xff053977 },
++	{ 0x419a88, 1, 0x10a40000 },
++	{ 0x419a8c, 1, 0xff053977 },
++	{ 0x419a90, 1, 0x10a40000 },
++	{ 0x419a94, 1, 0xff053977 },
++	{ 0x419a98, 1, 0x10a40000 },
++	{ 0x419a9c, 1, 0xff053977 },
++	{ 0x419aa0, 1, 0x10a40000 },
++	{ 0x419aa4, 1, 0xff053977 },
++	{ 0x419ad4, 1, 0x10a40000 },
++	{ 0x419ad8, 1, 0xff053977 },
++	{ 0x419870, 1, 0x10a4d000 },
++	{ 0x419874, 1, 0xff053977 },
++	{ 0x419ce4, 1, 0x10a40000 },
++	{ 0x419cf0, 1, 0xff053977 },
++	{ 0x419c78, 1, 0x10a40000 },
++	{ 0x419c7c, 1, 0xff053977 },
++	{ 0x419fa0, 1, 0x10a40000 },
++	{ 0x419fa4, 1, 0xff053977 },
++	{ 0x419fa8, 1, 0x10a40000 },
++	{ 0x419fac, 1, 0xff053977 },
++	{ 0x419fb0, 1, 0x10a40000 },
++	{ 0x419fb4, 1, 0xff053977 },
++	{ 0x419fb8, 1, 0x10a40000 },
++	{ 0x419fbc, 1, 0xff053977 },
++	{ 0x41be30, 1, 0x10a4b000 },
++	{ 0x41be34, 1, 0xff053977 },
++	{ 0x41bff0, 1, 0x10747c00 },
++	{ 0x41bff4, 1, 0xff00000a },
++	{ 0x41bed8, 1, 0x1024b000 },
++	{ 0x41bee0, 1, 0xff00000a },
++	{ 0x408820, 1, 0x10a40000 },
++	{ 0x408824, 1, 0xff053977 },
++	{ 0x408828, 1, 0x10a40000 },
++	{ 0x40882c, 1, 0xff053977 },
++	{ 0x408ac0, 1, 0x10a4e800 },
++	{ 0x408ac4, 1, 0xff053977 },
++	{ 0x408ac8, 1, 0x10a4e800 },
++	{ 0x408acc, 1, 0xff053977 },
++	{ 0x408ad0, 1, 0x10a4e800 },
++	{ 0x408ad4, 1, 0xff053977 },
++	{ 0x408ad8, 1, 0x10a4e800 },
++	{ 0x408adc, 1, 0xff053977 },
++	{ 0x408ae0, 1, 0x10a4e800 },
++	{ 0x408ae4, 1, 0xff053977 },
++	{ 0x408ae8, 1, 0x10a4e800 },
++	{ 0x408aec, 1, 0xff053977 },
++	{ 0x4089c0, 1, 0x10a4f000 },
++	{ 0x4089c4, 1, 0xff053977 },
++	{ 0x4089c8, 1, 0x10a4f000 },
++	{ 0x4089cc, 1, 0xff053977 },
++	{ 0x4089d0, 1, 0x10a4f000 },
++	{ 0x4089d4, 1, 0xff053977 },
++	{}
++};
++
+ static const struct nvkm_therm_clkgate_pack
+ gk104_clkgate_pack[] = {
+ 	{ gk104_clkgate_blcg_init_main_0 },
+@@ -380,6 +494,8 @@ gk104_clkgate_pack[] = {
+ 	{ gk104_clkgate_blcg_init_rop_0 },
+ 	{ gk104_clkgate_blcg_init_rop_crop_0 },
+ 	{ gk104_clkgate_blcg_init_pxbar_0 },
++	{ gk104_clkgate_blcg_init_aux_0 },
++	{ gk104_clkgate_slcg_init_aux_0 },
+ 	{}
+ };
+ 
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/mspdec/gk104.c b/drivers/gpu/drm/nouveau/nvkm/engine/mspdec/gk104.c
+index a08991dca..6b65439e1 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/mspdec/gk104.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/mspdec/gk104.c
+@@ -25,6 +25,14 @@
+ 
+ #include <nvif/class.h>
+ 
++static void
++nve4_mspdec_init(struct nvkm_falcon *mspdec)
++{
++	struct nvkm_device *device = mspdec->engine.subdev.device;
++	nvkm_wr32(device, 0x085010, 0x0000ffd2);
++	nvkm_wr32(device, 0x08501c, 0x0000fff2);
++}
++
+ static const struct nvkm_falcon_func
+ gk104_mspdec = {
+ 	.init = gf100_mspdec_init,
+@@ -32,6 +40,12 @@ gk104_mspdec = {
+ 		{ -1, -1, GK104_MSPDEC },
+ 		{}
+ 	}
++}, nve4_mspdec = {
++	.init = nve4_mspdec_init,
++	.sclass = {
++		{ -1, -1, GK104_MSPDEC },
++		{}
++	}
+ };
+ 
+ int
+@@ -40,3 +54,10 @@ gk104_mspdec_new(struct nvkm_device *device, enum nvkm_subdev_type type, int ins
+ {
+ 	return nvkm_mspdec_new_(&gk104_mspdec, device, type, inst, pengine);
+ }
++
++int
++nve4_mspdec_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst,
++		struct nvkm_engine **pengine)
++{
++	return nvkm_mspdec_new_(&nve4_mspdec, device, type, inst, pengine);
++}
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/msppp/Kbuild b/drivers/gpu/drm/nouveau/nvkm/engine/msppp/Kbuild
+index 788ce7255..445af2d6c 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/msppp/Kbuild
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/msppp/Kbuild
+@@ -3,3 +3,4 @@ nvkm-y += nvkm/engine/msppp/base.o
+ nvkm-y += nvkm/engine/msppp/g98.o
+ nvkm-y += nvkm/engine/msppp/gt215.o
+ nvkm-y += nvkm/engine/msppp/gf100.o
++nvkm-y += nvkm/engine/msppp/gk104.o
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/msppp/gk104.c b/drivers/gpu/drm/nouveau/nvkm/engine/msppp/gk104.c
+new file mode 100644
+index 000000000..1acb90897
+--- /dev/null
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/msppp/gk104.c
+@@ -0,0 +1,28 @@
++/* SPDX-License-Identifier: MIT */
++#include "priv.h"
++
++#include <nvif/class.h>
++
++static void
++gk104_msppp_init(struct nvkm_falcon *msppp)
++{
++	struct nvkm_device *device = msppp->engine.subdev.device;
++	nvkm_wr32(device, 0x086010, 0x0000ffd2);
++	nvkm_wr32(device, 0x08601c, 0x0000fff2);
++}
++
++static const struct nvkm_falcon_func
++gk104_msppp = {
++	.init = gk104_msppp_init,
++	.sclass = {
++		{ -1, -1, GF100_MSPPP },
++		{}
++	}
++};
++
++int
++gk104_msppp_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst,
++		struct nvkm_engine **pengine)
++{
++	return nvkm_msppp_new_(&gk104_msppp, device, type, inst, pengine);
++}
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/msvld/gk104.c b/drivers/gpu/drm/nouveau/nvkm/engine/msvld/gk104.c
+index b28be2804..7267d4f54 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/msvld/gk104.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/msvld/gk104.c
+@@ -25,6 +25,14 @@
+ 
+ #include <nvif/class.h>
+ 
++static void
++nve4_msvld_init(struct nvkm_falcon *msvld)
++{
++	struct nvkm_device *device = msvld->engine.subdev.device;
++	nvkm_wr32(device, 0x084010, 0x0000ffd2);
++	nvkm_wr32(device, 0x08401c, 0x0000fff2);
++}
++
+ static const struct nvkm_falcon_func
+ gk104_msvld = {
+ 	.init = gf100_msvld_init,
+@@ -32,6 +40,12 @@ gk104_msvld = {
+ 		{ -1, -1, GK104_MSVLD },
+ 		{}
+ 	}
++}, nve4_msvld = {
++	.init = nve4_msvld_init,
++	.sclass = {
++		{ -1, -1, GK104_MSVLD },
++		{}
++	}
+ };
+ 
+ int
+@@ -40,3 +54,10 @@ gk104_msvld_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst
+ {
+ 	return nvkm_msvld_new_(&gk104_msvld, device, type, inst, pengine);
+ }
++
++int
++nve4_msvld_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst,
++	       struct nvkm_engine **pengine)
++{
++	return nvkm_msvld_new_(&nve4_msvld, device, type, inst, pengine);
++}
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/nvenc/Kbuild b/drivers/gpu/drm/nouveau/nvkm/engine/nvenc/Kbuild
+index 6dcb20d1d..9b279b865 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/nvenc/Kbuild
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/nvenc/Kbuild
+@@ -1,4 +1,5 @@
+ # SPDX-License-Identifier: MIT
+ nvkm-y += nvkm/engine/nvenc/base.o
++nvkm-y += nvkm/engine/nvenc/gk104.o
+ nvkm-y += nvkm/engine/nvenc/gm107.o
+ nvkm-y += nvkm/engine/nvenc/tu102.o
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/nvenc/gk104.c b/drivers/gpu/drm/nouveau/nvkm/engine/nvenc/gk104.c
+new file mode 100644
+index 000000000..a27035bbf
+--- /dev/null
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/nvenc/gk104.c
+@@ -0,0 +1,260 @@
++/* SPDX-License-Identifier: MIT */
++#include "priv.h"
++
++#include <linux/firmware.h>
++
++#include <core/gpuobj.h>
++#include <core/memory.h>
++#include <core/object.h>
++#include <subdev/mc.h>
++#include <subdev/timer.h>
++#include <subdev/top.h>
++
++#include <nvif/class.h>
++
++#define to_gk104_nvenc(p) container_of(nvkm_nvenc(p), struct gk104_nvenc, base)
++
++struct gk104_nvenc {
++	struct nvkm_nvenc base;
++	u32 addr;
++	struct nvkm_memory *core;
++};
++
++static int
++gk104_nvenc_cclass_bind(struct nvkm_object *object, struct nvkm_gpuobj *parent,
++			int align, struct nvkm_gpuobj **pgpuobj)
++{
++	return nvkm_gpuobj_new(object->engine->subdev.device, 256,
++			       align, true, parent, pgpuobj);
++}
++
++static const struct nvkm_object_func
++gk104_nvenc_cclass = {
++	.bind = gk104_nvenc_cclass_bind,
++};
++
++static int
++gk104_nvenc_dma(struct gk104_nvenc *nvenc, u32 dst, u32 src, u32 cmd)
++{
++	struct nvkm_device *device = nvenc->base.engine.subdev.device;
++	const u32 base = nvenc->addr;
++
++	nvkm_wr32(device, base + 0x114, dst);
++	nvkm_wr32(device, base + 0x11c, src);
++	nvkm_wr32(device, base + 0x118, cmd);
++
++	if (nvkm_msec(device, 2000,
++		if (nvkm_rd32(device, base + 0x118) & 0x00000002)
++			break;
++	) < 0)
++		return -ETIMEDOUT;
++
++	return 0;
++}
++
++static void
++gk104_nvenc_intr(struct nvkm_engine *engine)
++{
++	struct gk104_nvenc *nvenc = to_gk104_nvenc(engine);
++	struct nvkm_subdev *subdev = &engine->subdev;
++	struct nvkm_device *device = subdev->device;
++	const u32 base = nvenc->addr;
++	u32 mask = nvkm_rd32(device, base + 0x018);
++	u32 stat = nvkm_rd32(device, base + 0x008) & mask;
++
++	if (!stat)
++		return;
++
++	/* Frame/command completion interrupt raised by PVENC microcode. */
++	if (stat & 0x00000080) {
++		nvkm_wr32(device, base + 0x004, 0x00000080);
++		stat &= ~0x00000080;
++	}
++
++	if (stat & 0x00000040) {
++		nvkm_debug(subdev, "USER1 intr scratch0 %08x scratch1 %08x\n",
++			   nvkm_rd32(device, base + 0x040),
++			   nvkm_rd32(device, base + 0x044));
++		nvkm_wr32(device, base + 0x004, 0x00000040);
++		stat &= ~0x00000040;
++	}
++
++	if (stat) {
++		nvkm_error(subdev, "intr %08x cpuctl %08x scratch0 %08x\n",
++			   stat, nvkm_rd32(device, base + 0x100),
++			   nvkm_rd32(device, base + 0x040));
++		nvkm_wr32(device, base + 0x004, stat);
++	}
++}
++
++static int
++gk104_nvenc_fini(struct nvkm_engine *engine, enum nvkm_suspend_state suspend)
++{
++	struct gk104_nvenc *nvenc = to_gk104_nvenc(engine);
++	struct nvkm_subdev *subdev = &engine->subdev;
++	struct nvkm_device *device = subdev->device;
++	const u32 base = nvenc->addr;
++
++	nvkm_mc_intr_mask(device, subdev->type, subdev->inst, false);
++	if (nvkm_mc_enabled(device, subdev->type, subdev->inst)) {
++		nvkm_mask(device, base + 0x048, 0x00000003, 0x00000000);
++		nvkm_wr32(device, base + 0x014, 0xffffffff);
++		nvkm_mc_disable(device, subdev->type, subdev->inst);
++	}
++
++	return 0;
++}
++
++static int
++gk104_nvenc_init(struct nvkm_engine *engine)
++{
++	struct gk104_nvenc *nvenc = to_gk104_nvenc(engine);
++	struct nvkm_subdev *subdev = &engine->subdev;
++	struct nvkm_device *device = subdev->device;
++	const u32 base = nvenc->addr;
++	int ret, i;
++
++	if (!nvenc->core) {
++		nvkm_error(subdev, "firmware not loaded\n");
++		return -ENOENT;
++	}
++
++	if (nvkm_mc_enabled(device, subdev->type, subdev->inst)) {
++		nvkm_mask(device, base + 0x048, 0x00000003, 0x00000000);
++		nvkm_wr32(device, base + 0x014, 0xffffffff);
++	}
++
++	nvkm_mc_reset(device, subdev->type, subdev->inst);
++
++	if (nvkm_msec(device, 2000,
++		if (!(nvkm_rd32(device, base + 0x10c) & 0x00000006))
++			break;
++	) < 0)
++		return -ETIMEDOUT;
++
++	nvkm_wr32(device, base + 0x040, 0x00000000);
++	nvkm_wr32(device, base + 0x084, nvkm_rd32(device, 0x000000));
++	nvkm_wr32(device, base + 0x014, 0xffffffff);
++	nvkm_wr32(device, base + 0xf28, 0x0007c242);
++
++	nvkm_wr32(device, base + 0x010, 0x0000fff2);
++	nvkm_wr32(device, base + 0x01c, 0x0000fff2);
++	nvkm_mask(device, base + 0x618, 0x00000004, 0x00000004);
++	nvkm_wr32(device, base + 0x10c, 0x00000001);
++	nvkm_wr32(device, base + 0x110, nvkm_memory_addr(nvenc->core) >> 8);
++
++	/* Upload resident DMEM (0xb200..0xb2ff) and resident IMEM (0x000..0x3ff). */
++	ret = gk104_nvenc_dma(nvenc, 0x00000000, 0x0000b200, 0x00006600);
++	if (ret)
++		return ret;
++
++	for (i = 0; i < 0x400; i += 0x100) {
++		ret = gk104_nvenc_dma(nvenc, i, i, 0x00006610);
++		if (ret)
++			return ret;
++	}
++
++	nvkm_wr32(device, base + 0x104, 0x00000000);
++	nvkm_wr32(device, base + 0x100, 0x00000002);
++	nvkm_wr32(device, base + 0x048, 0x00000003);
++	nvkm_mc_intr_mask(device, subdev->type, subdev->inst, true);
++	return 0;
++}
++
++static int
++gk104_nvenc_oneinit(struct nvkm_engine *engine)
++{
++	struct gk104_nvenc *nvenc = to_gk104_nvenc(engine);
++	struct nvkm_subdev *subdev = &engine->subdev;
++	struct nvkm_device *device = subdev->device;
++	const struct firmware *fw = NULL;
++	char name[32];
++	u32 i;
++	int ret;
++
++	nvenc->addr = nvkm_top_addr(device, subdev->type, subdev->inst);
++	if (!nvenc->addr)
++		nvenc->addr = 0x1c2000;
++
++	snprintf(name, sizeof(name), "nouveau/nv%02x_fuc%03x",
++		 device->chipset, nvenc->addr >> 12);
++	ret = request_firmware(&fw, name, device->dev);
++	if (ret) {
++		nvkm_warn(subdev, "unable to load firmware %s (%d)\n", name, ret);
++		return ret;
++	}
++
++	if (fw->size < 0xb400) {
++		nvkm_error(subdev, "firmware %s too small (%zu bytes)\n",
++			   name, fw->size);
++		release_firmware(fw);
++		return -EINVAL;
++	}
++
++	ret = nvkm_memory_new(device, NVKM_MEM_TARGET_INST,
++			      ALIGN(fw->size, 256), 256, false, &nvenc->core);
++	if (ret) {
++		release_firmware(fw);
++		return ret;
++	}
++
++	nvkm_kmap(nvenc->core);
++	for (i = 0; i + 4 <= fw->size; i += 4)
++		nvkm_wo32(nvenc->core, i, *(const u32 *)(fw->data + i));
++	if (i < fw->size) {
++		u32 tail = 0;
++
++		memcpy(&tail, fw->data + i, fw->size - i);
++		nvkm_wo32(nvenc->core, i, tail);
++	}
++	nvkm_done(nvenc->core);
++
++	release_firmware(fw);
++	return 0;
++}
++
++static void *
++gk104_nvenc_dtor(struct nvkm_engine *engine)
++{
++	struct gk104_nvenc *nvenc = to_gk104_nvenc(engine);
++
++	nvkm_memory_unref(&nvenc->core);
++	return nvenc;
++}
++
++static const struct nvkm_engine_func
++gk104_nvenc_func = {
++	.dtor = gk104_nvenc_dtor,
++	.oneinit = gk104_nvenc_oneinit,
++	.init = gk104_nvenc_init,
++	.fini = gk104_nvenc_fini,
++	.intr = gk104_nvenc_intr,
++	.cclass = &gk104_nvenc_cclass,
++	.sclass = {
++		{ -1, -1, GK104_NVENC },
++		{}
++	},
++};
++
++int
++gk104_nvenc_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst,
++		struct nvkm_nvenc **pnvenc)
++{
++	struct gk104_nvenc *nvenc;
++	int ret;
++
++	if (!(nvenc = kzalloc(sizeof(*nvenc), GFP_KERNEL)))
++		return -ENOMEM;
++
++	*pnvenc = &nvenc->base;
++	ret = nvkm_engine_ctor(&gk104_nvenc_func, device, type, inst, true,
++			       &nvenc->base.engine);
++	if (ret) {
++		kfree(nvenc);
++		*pnvenc = NULL;
++	}
++
++	return ret;
++}
++
++MODULE_FIRMWARE("nouveau/nve4_fuc1c2");
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/bus/gf100.c b/drivers/gpu/drm/nouveau/nvkm/subdev/bus/gf100.c
+index 8e1e0b057..233910fba 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/bus/gf100.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/bus/gf100.c
+@@ -25,6 +25,7 @@
+ #include "priv.h"
+ 
+ #include <subdev/gsp.h>
++#include <subdev/therm.h>
+ 
+ static void
+ gf100_bus_intr(struct nvkm_bus *bus)
+@@ -60,8 +61,17 @@ static void
+ gf100_bus_init(struct nvkm_bus *bus)
+ {
+ 	struct nvkm_device *device = bus->subdev.device;
++
+ 	nvkm_wr32(device, 0x001100, 0xffffffff);
+ 	nvkm_wr32(device, 0x001140, 0x0000000e);
++
++	/* NV_PBUS_EXT_CG: two-cycle idle delay, PBUS idle clock gating
++	 * enabled. RM writes this during bus init in the GK104 captures;
++	 * keep it opt-in like the other BLCG/SLCG programming.
++	 */
++	if (device->chipset >= 0x0e0 && device->chipset < 0x0f0 &&
++	    device->therm && device->therm->clkgating_enabled)
++		nvkm_wr32(device, 0x001c00, 0x00000042);
+ }
+ 
+ static const struct nvkm_bus_func
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/fb/gk104.c b/drivers/gpu/drm/nouveau/nvkm/subdev/fb/gk104.c
+index 433fa966b..ef7975343 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/fb/gk104.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/fb/gk104.c
+@@ -61,12 +61,20 @@ gk104_fb_clkgate_blcg_init_bcast_0[] = {
+ 	{}
+ };
+ 
++static const struct nvkm_therm_clkgate_init
++gk104_fb_clkgate_slcg_init_aux_0[] = {
++	{ 0x13cbe8, 1, 0x10a40000 },
++	{ 0x13cbec, 1, 0xff053977 },
++	{}
++};
++
+ static const struct nvkm_therm_clkgate_pack
+ gk104_fb_clkgate_pack[] = {
+ 	{ gk104_fb_clkgate_blcg_init_unk_0 },
+ 	{ gk104_fb_clkgate_blcg_init_vm_0 },
+ 	{ gk104_fb_clkgate_blcg_init_main_0 },
+ 	{ gk104_fb_clkgate_blcg_init_bcast_0 },
++	{ gk104_fb_clkgate_slcg_init_aux_0 },
+ 	{}
+ };
+ 
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ramgf100.c b/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ramgf100.c
+index c291ab945..9fc9c0db1 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ramgf100.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ramgf100.c
+@@ -439,8 +439,9 @@ gf100_ddr3_build_script(const struct fexec_ddr3_input *in,
+ 	new_614 = in->ramcfg_10_02_01 ? (in->cur_614 | 0x00000100U) : (in->cur_614 & ~0x00000100U);
+ 	new_610 = in->ramcfg_10_02_02 ? (in->cur_610 | 0x00000100U) : (in->cur_610 & ~0x00000100U);
+ 	old_c00 = gf119_disp ? in->cur_61c140 : in->cur_c00;
++	/* RMW only: NVIDIA 390.157 on GF106M writes 0x100c00 = 0x04000124 on
++	 * 324 -> 900 (0x90000 is NOT forced; GF108 boards already carry it). */
+ 	new_c00 = (old_c00 & ~0x08000000U) |
+-		  ((in->chipset < 0xd0) ? 0x00090000U : 0x00000000U) |
+ 		  (in->ramcfg_10_02_01 ? 0x08000000U : 0x00000000U);
+ 	if (in->ramcfg_timing != 0xff && in->timing_10_24 != 0xff) {
+ 		u32 t24 = in->timing_10_24 & 0x07U;
+@@ -547,7 +548,8 @@ gf100_ddr3_build_script(const struct fexec_ddr3_input *in,
+ 				   ((u32)in->ramcfg_10_09_f0 << 20) |
+ 				   ((u32)in->ramcfg_10_03_0f << 16) |
+ 				   (u32)in->ramcfg_10_09_0f;
+-			fexec_wr32(s, 0x10f668, r668);
++			if (r668 != in->cur_668)
++				fexec_wr32(s, 0x10f668, r668);
+ 		}
+ 		fexec_wr32(s, 0x10f824, (in->cur_824 & 0xffff0000U) | 0x79e7U);
+ 		fexec_nsec(s, 13520);
+@@ -664,7 +666,9 @@ gf100_ddr3_build_script(const struct fexec_ddr3_input *in,
+ 		fexec_wr32(s, 0x10f910, 0x00002000);
+ 		fexec_wr32(s, 0x10f914, 0x00002000);
+ 		fexec_wr32(s, 0x10f658, 0x00000000);
+-		if (in->en_668)
++		/* NVIDIA 390.157 never clears 0x10f668[31] on GF106 (L702X trace);
++		 * keep the GF119 mid-band behaviour only. */
++		if (in->en_668 && in->chipset >= 0xd0)
+ 			fexec_wr32(s, 0x10f668, in->cur_668 & ~0x80000000U);
+ 		/* Clear bit 1 of every nibble (0x22222222) in per-partition FBPA
+ 		 * line registers 0x11x620/628/630 above 750 MHz, and set it for
+@@ -709,7 +713,8 @@ gf100_ddr3_build_script(const struct fexec_ddr3_input *in,
+ 				   ((u32)in->ramcfg_10_09_f0 << 20) |
+ 				   ((u32)in->ramcfg_10_03_0f << 16) |
+ 				   (u32)in->ramcfg_10_09_0f;
+-			fexec_wr32(s, 0x10f668, r668);
++			if (r668 != in->cur_668)
++				fexec_wr32(s, 0x10f668, r668);
+ 		}
+ 		fexec_wr32(s, 0x10f910, 0x00000000);
+ 		fexec_wr32(s, 0x10f914, 0x00000000);
+@@ -1328,6 +1333,7 @@ gf100_ram_fexec_run(struct gf100_ram *ram, const u32 *dmem_script,
+ static bool fexec_boot_phy_valid;
+ static struct gf100_ddr3_phy fexec_boot_phy;
+ static u32 fexec_boot_f658;
++static u32 fexec_boot_668;
+ 
+ static void
+ gf100_ddr3_phy_unpack(struct nvkm_bios *bios, u32 rammap_data, u8 hdr,
+@@ -1589,7 +1595,7 @@ gf100_ram_calc_ddr3_step(struct gf100_ram *ram, u32 freq, bool from_cold_bypass)
+ 	in->cur_610 = nvkm_rd32(device, fbpa_base + 0x610);
+ 	in->cur_614 = nvkm_rd32(device, fbpa_base + 0x614);
+ 	in->cur_668 = nvkm_rd32(device, fbpa_base + 0x668);
+-	in->en_668 = ((in->cur_668 & 0x80000000U) != 0) ||
++	in->en_668 = ((fexec_boot_668 & 0x80000000U) != 0) ||
+ 		     (lo135_09 != lo_09) || (lo135_b3 != lo_b3);
+ 	in->cur_808 = nvkm_rd32(device, fbpa_base + 0x808);
+ 	in->cur_824 = nvkm_rd32(device, fbpa_base + 0x824);
+@@ -1691,6 +1697,7 @@ gf100_ram_calc_ddr3(struct gf100_ram *ram, u32 freq)
+ 		fexec_boot_phy.r440 = nvkm_rd32(device, fbpa_base + 0x440);
+ 		fexec_boot_phy.r444 = nvkm_rd32(device, fbpa_base + 0x444);
+ 		fexec_boot_f658     = nvkm_rd32(device, fbpa_base + 0x658);
++		fexec_boot_668      = nvkm_rd32(device, fbpa_base + 0x668);
+ 		fexec_boot_phy_valid = true;
+ 	}
+ 
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ramgk104.c b/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ramgk104.c
+index 2b678b60b..5512df095 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ramgk104.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ramgk104.c
+@@ -261,7 +261,7 @@ gk104_ram_calc_gddr5(struct gk104_ram *ram, u32 freq)
+ 	ram_block(fuc);
+ 
+ 	if (ram->base.fb->subdev.device->disp)
+-		ram_wr32(fuc, 0x62c000, 0x0f0f0000);
++		ram_wr32(fuc, 0x62c000, 0x0f0f0f00);
+ 
+ 	/* MR1: turn termination on early, for some reason.. */
+ 	if ((ram->base.mr[1] & 0x03c) != 0x030) {
+@@ -712,7 +712,7 @@ gk104_ram_calc_sddr3(struct gk104_ram *ram, u32 freq)
+ 	ram_block(fuc);
+ 
+ 	if (ram->base.fb->subdev.device->disp)
+-		ram_wr32(fuc, 0x62c000, 0x0f0f0000);
++		ram_wr32(fuc, 0x62c000, 0x0f0f0f00);
+ 
+ 	if (vc == 1 && ram_have(fuc, gpio2E)) {
+ 		u32 temp  = ram_mask(fuc, gpio2E, 0x3000, fuc->r_func2E[1]);
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ramgk104.c.orig b/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ramgk104.c.orig
+new file mode 100644
+index 000000000..2b678b60b
+--- /dev/null
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ramgk104.c.orig
+@@ -0,0 +1,1716 @@
++/*
++ * Copyright 2013 Red Hat Inc.
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a
++ * copy of this software and associated documentation files (the "Software"),
++ * to deal in the Software without restriction, including without limitation
++ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
++ * and/or sell copies of the Software, and to permit persons to whom the
++ * Software is furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++ * THE COPYRIGHT HOLDER(S) OR AUTHOR(S) BE LIABLE FOR ANY CLAIM, DAMAGES OR
++ * OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
++ * ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
++ * OTHER DEALINGS IN THE SOFTWARE.
++ *
++ * Authors: Ben Skeggs
++ */
++#define gk104_ram(p) container_of((p), struct gk104_ram, base)
++#include "ram.h"
++#include "ramfuc.h"
++
++#include <core/option.h>
++#include <subdev/bios.h>
++#include <subdev/bios/init.h>
++#include <subdev/bios/M0205.h>
++#include <subdev/bios/M0209.h>
++#include <subdev/bios/pll.h>
++#include <subdev/bios/rammap.h>
++#include <subdev/bios/timing.h>
++#include <subdev/clk.h>
++#include <subdev/clk/pll.h>
++#include <subdev/gpio.h>
++
++struct gk104_ramfuc {
++	struct ramfuc base;
++
++	struct nvbios_pll refpll;
++	struct nvbios_pll mempll;
++
++	struct ramfuc_reg r_gpioMV;
++	u32 r_funcMV[2];
++	struct ramfuc_reg r_gpio2E;
++	u32 r_func2E[2];
++	struct ramfuc_reg r_gpiotrig;
++
++	struct ramfuc_reg r_0x132020;
++	struct ramfuc_reg r_0x132028;
++	struct ramfuc_reg r_0x132024;
++	struct ramfuc_reg r_0x132030;
++	struct ramfuc_reg r_0x132034;
++	struct ramfuc_reg r_0x132000;
++	struct ramfuc_reg r_0x132004;
++	struct ramfuc_reg r_0x132040;
++
++	struct ramfuc_reg r_0x10f248;
++	struct ramfuc_reg r_0x10f290;
++	struct ramfuc_reg r_0x10f294;
++	struct ramfuc_reg r_0x10f298;
++	struct ramfuc_reg r_0x10f29c;
++	struct ramfuc_reg r_0x10f2a0;
++	struct ramfuc_reg r_0x10f2a4;
++	struct ramfuc_reg r_0x10f2a8;
++	struct ramfuc_reg r_0x10f2ac;
++	struct ramfuc_reg r_0x10f2cc;
++	struct ramfuc_reg r_0x10f2e8;
++	struct ramfuc_reg r_0x10f250;
++	struct ramfuc_reg r_0x10f24c;
++	struct ramfuc_reg r_0x10fec4;
++	struct ramfuc_reg r_0x10fec8;
++	struct ramfuc_reg r_0x10f604;
++	struct ramfuc_reg r_0x10f614;
++	struct ramfuc_reg r_0x10f610;
++	struct ramfuc_reg r_0x100770;
++	struct ramfuc_reg r_0x100778;
++	struct ramfuc_reg r_0x10f224;
++
++	struct ramfuc_reg r_0x10f870;
++	struct ramfuc_reg r_0x10f698;
++	struct ramfuc_reg r_0x10f694;
++	struct ramfuc_reg r_0x10f6b8;
++	struct ramfuc_reg r_0x10f808;
++	struct ramfuc_reg r_0x10f670;
++	struct ramfuc_reg r_0x10f60c;
++	struct ramfuc_reg r_0x10f830;
++	struct ramfuc_reg r_0x1373ec;
++	struct ramfuc_reg r_0x10f800;
++	struct ramfuc_reg r_0x10f82c;
++
++	struct ramfuc_reg r_0x10f978;
++	struct ramfuc_reg r_0x10f910;
++	struct ramfuc_reg r_0x10f914;
++
++	struct ramfuc_reg r_mr[16]; /* MR0 - MR8, MR15 */
++
++	struct ramfuc_reg r_0x62c000;
++
++	struct ramfuc_reg r_0x10f200;
++
++	struct ramfuc_reg r_0x10f210;
++	struct ramfuc_reg r_0x10f310;
++	struct ramfuc_reg r_0x10f314;
++	struct ramfuc_reg r_0x10f318;
++	struct ramfuc_reg r_0x10f090;
++	struct ramfuc_reg r_0x10f69c;
++	struct ramfuc_reg r_0x10f824;
++	struct ramfuc_reg r_0x1373f0;
++	struct ramfuc_reg r_0x1373f4;
++	struct ramfuc_reg r_0x137320;
++	struct ramfuc_reg r_0x10f65c;
++	struct ramfuc_reg r_0x10f6bc;
++	struct ramfuc_reg r_0x100710;
++	struct ramfuc_reg r_0x100750;
++};
++
++struct gk104_ram {
++	struct nvkm_ram base;
++	struct gk104_ramfuc fuc;
++
++	struct list_head cfg;
++	u32 parts;
++	u32 pmask;
++	u32 pnuts;
++
++	struct nvbios_ramcfg diff;
++	int from;
++	int mode;
++	int N1, fN1, M1, P1;
++	int N2, M2, P2;
++};
++
++/*******************************************************************************
++ * GDDR5
++ ******************************************************************************/
++static void
++gk104_ram_train(struct gk104_ramfuc *fuc, u32 mask, u32 data)
++{
++	struct gk104_ram *ram = container_of(fuc, typeof(*ram), fuc);
++	u32 addr = 0x110974, i;
++
++	ram_mask(fuc, 0x10f910, mask, data);
++	ram_mask(fuc, 0x10f914, mask, data);
++
++	for (i = 0; (data & 0x80000000) && i < ram->parts; addr += 0x1000, i++) {
++		if (ram->pmask & (1 << i))
++			continue;
++		ram_wait(fuc, addr, 0x0000000f, 0x00000000, 500000);
++	}
++}
++
++static void
++r1373f4_init(struct gk104_ramfuc *fuc)
++{
++	struct gk104_ram *ram = container_of(fuc, typeof(*ram), fuc);
++	const u32 mcoef = ((--ram->P2 << 28) | (ram->N2 << 8) | ram->M2);
++	const u32 rcoef = ((  ram->P1 << 16) | (ram->N1 << 8) | ram->M1);
++	const u32 runk0 = ram->fN1 << 16;
++	const u32 runk1 = ram->fN1;
++
++	if (ram->from == 2) {
++		ram_mask(fuc, 0x1373f4, 0x00000000, 0x00001100);
++		ram_mask(fuc, 0x1373f4, 0x00000000, 0x00000010);
++	} else {
++		ram_mask(fuc, 0x1373f4, 0x00000000, 0x00010010);
++	}
++
++	ram_mask(fuc, 0x1373f4, 0x00000003, 0x00000000);
++	ram_mask(fuc, 0x1373f4, 0x00000010, 0x00000000);
++
++	/* (re)program refpll, if required */
++	if ((ram_rd32(fuc, 0x132024) & 0xffffffff) != rcoef ||
++	    (ram_rd32(fuc, 0x132034) & 0x0000ffff) != runk1) {
++		ram_mask(fuc, 0x132000, 0x00000001, 0x00000000);
++		ram_mask(fuc, 0x132020, 0x00000001, 0x00000000);
++		ram_wr32(fuc, 0x137320, 0x00000000);
++		ram_mask(fuc, 0x132030, 0xffff0000, runk0);
++		ram_mask(fuc, 0x132034, 0x0000ffff, runk1);
++		ram_wr32(fuc, 0x132024, rcoef);
++		ram_mask(fuc, 0x132028, 0x00080000, 0x00080000);
++		ram_mask(fuc, 0x132020, 0x00000001, 0x00000001);
++		ram_wait(fuc, 0x137390, 0x00020000, 0x00020000, 64000);
++		ram_mask(fuc, 0x132028, 0x00080000, 0x00000000);
++	}
++
++	/* (re)program mempll, if required */
++	if (ram->mode == 2) {
++		ram_mask(fuc, 0x1373f4, 0x00010000, 0x00000000);
++		ram_mask(fuc, 0x132000, 0x80000000, 0x80000000);
++		ram_mask(fuc, 0x132000, 0x00000001, 0x00000000);
++		ram_mask(fuc, 0x132004, 0x103fffff, mcoef);
++		ram_mask(fuc, 0x132000, 0x00000001, 0x00000001);
++		ram_wait(fuc, 0x137390, 0x00000002, 0x00000002, 64000);
++		ram_mask(fuc, 0x1373f4, 0x00000000, 0x00001100);
++	} else {
++		ram_mask(fuc, 0x1373f4, 0x00000000, 0x00010100);
++	}
++
++	ram_mask(fuc, 0x1373f4, 0x00000000, 0x00000010);
++}
++
++static void
++r1373f4_fini(struct gk104_ramfuc *fuc)
++{
++	struct gk104_ram *ram = container_of(fuc, typeof(*ram), fuc);
++	struct nvkm_ram_data *next = ram->base.next;
++	u8 v0 = next->bios.ramcfg_11_03_c0;
++	u8 v1 = next->bios.ramcfg_11_03_30;
++	u32 tmp;
++
++	tmp = ram_rd32(fuc, 0x1373ec) & ~0x00030000;
++	ram_wr32(fuc, 0x1373ec, tmp | (v1 << 16));
++	ram_mask(fuc, 0x1373f0, (~ram->mode & 3), 0x00000000);
++	if (ram->mode == 2) {
++		ram_mask(fuc, 0x1373f4, 0x00000003, 0x00000002);
++		ram_mask(fuc, 0x1373f4, 0x00001100, 0x00000000);
++	} else {
++		ram_mask(fuc, 0x1373f4, 0x00000003, 0x00000001);
++		ram_mask(fuc, 0x1373f4, 0x00010000, 0x00000000);
++	}
++	ram_mask(fuc, 0x10f800, 0x00000030, (v0 ^ v1) << 4);
++}
++
++static void
++gk104_ram_nuts(struct gk104_ram *ram, struct ramfuc_reg *reg,
++	       u32 _mask, u32 _data, u32 _copy)
++{
++	struct nvkm_fb *fb = ram->base.fb;
++	struct ramfuc *fuc = &ram->fuc.base;
++	struct nvkm_device *device = fb->subdev.device;
++	u32 addr = 0x110000 + (reg->addr & 0xfff);
++	u32 mask = _mask | _copy;
++	u32 data = (_data & _mask) | (reg->data & _copy);
++	u32 i;
++
++	for (i = 0; i < 16; i++, addr += 0x1000) {
++		if (ram->pnuts & (1 << i)) {
++			u32 prev = nvkm_rd32(device, addr);
++			u32 next = (prev & ~mask) | data;
++			nvkm_memx_wr32(fuc->memx, addr, next);
++		}
++	}
++}
++#define ram_nuts(s,r,m,d,c)                                                    \
++	gk104_ram_nuts((s), &(s)->fuc.r_##r, (m), (d), (c))
++
++static int
++gk104_ram_calc_gddr5(struct gk104_ram *ram, u32 freq)
++{
++	struct gk104_ramfuc *fuc = &ram->fuc;
++	struct nvkm_ram_data *next = ram->base.next;
++	int vc = !next->bios.ramcfg_11_02_08;
++	int mv = !next->bios.ramcfg_11_02_04;
++	u32 mask, data;
++
++	ram_mask(fuc, 0x10f808, 0x40000000, 0x40000000);
++	ram_block(fuc);
++
++	if (ram->base.fb->subdev.device->disp)
++		ram_wr32(fuc, 0x62c000, 0x0f0f0000);
++
++	/* MR1: turn termination on early, for some reason.. */
++	if ((ram->base.mr[1] & 0x03c) != 0x030) {
++		ram_mask(fuc, mr[1], 0x03c, ram->base.mr[1] & 0x03c);
++		ram_nuts(ram, mr[1], 0x03c, ram->base.mr1_nuts & 0x03c, 0x000);
++	}
++
++	if (vc == 1 && ram_have(fuc, gpio2E)) {
++		u32 temp  = ram_mask(fuc, gpio2E, 0x3000, fuc->r_func2E[1]);
++		if (temp != ram_rd32(fuc, gpio2E)) {
++			ram_wr32(fuc, gpiotrig, 1);
++			ram_nsec(fuc, 20000);
++		}
++	}
++
++	ram_mask(fuc, 0x10f200, 0x00000800, 0x00000000);
++
++	gk104_ram_train(fuc, 0x01020000, 0x000c0000);
++
++	ram_wr32(fuc, 0x10f210, 0x00000000); /* REFRESH_AUTO = 0 */
++	ram_nsec(fuc, 1000);
++	ram_wr32(fuc, 0x10f310, 0x00000001); /* REFRESH */
++	ram_nsec(fuc, 1000);
++
++	ram_mask(fuc, 0x10f200, 0x80000000, 0x80000000);
++	ram_wr32(fuc, 0x10f314, 0x00000001); /* PRECHARGE */
++	ram_mask(fuc, 0x10f200, 0x80000000, 0x00000000);
++	ram_wr32(fuc, 0x10f090, 0x00000061);
++	ram_wr32(fuc, 0x10f090, 0xc000007f);
++	ram_nsec(fuc, 1000);
++
++	ram_wr32(fuc, 0x10f698, 0x00000000);
++	ram_wr32(fuc, 0x10f69c, 0x00000000);
++
++	/*XXX: there does appear to be some kind of condition here, simply
++	 *     modifying these bits in the vbios from the default pl0
++	 *     entries shows no change.  however, the data does appear to
++	 *     be correct and may be required for the transition back
++	 */
++	mask = 0x800f07e0;
++	data = 0x00030000;
++	if (ram_rd32(fuc, 0x10f978) & 0x00800000)
++		data |= 0x00040000;
++
++	if (1) {
++		data |= 0x800807e0;
++		switch (next->bios.ramcfg_11_03_c0) {
++		case 3: data &= ~0x00000040; break;
++		case 2: data &= ~0x00000100; break;
++		case 1: data &= ~0x80000000; break;
++		case 0: data &= ~0x00000400; break;
++		}
++
++		switch (next->bios.ramcfg_11_03_30) {
++		case 3: data &= ~0x00000020; break;
++		case 2: data &= ~0x00000080; break;
++		case 1: data &= ~0x00080000; break;
++		case 0: data &= ~0x00000200; break;
++		}
++	}
++
++	if (next->bios.ramcfg_11_02_80)
++		mask |= 0x03000000;
++	if (next->bios.ramcfg_11_02_40)
++		mask |= 0x00002000;
++	if (next->bios.ramcfg_11_07_10)
++		mask |= 0x00004000;
++	if (next->bios.ramcfg_11_07_08)
++		mask |= 0x00000003;
++	else {
++		mask |= 0x34000000;
++		if (ram_rd32(fuc, 0x10f978) & 0x00800000)
++			mask |= 0x40000000;
++	}
++	ram_mask(fuc, 0x10f824, mask, data);
++
++	ram_mask(fuc, 0x132040, 0x00010000, 0x00000000);
++
++	if (ram->from == 2 && ram->mode != 2) {
++		ram_mask(fuc, 0x10f808, 0x00080000, 0x00000000);
++		ram_mask(fuc, 0x10f200, 0x18008000, 0x00008000);
++		ram_mask(fuc, 0x10f800, 0x00000000, 0x00000004);
++		ram_mask(fuc, 0x10f830, 0x00008000, 0x01040010);
++		ram_mask(fuc, 0x10f830, 0x01000000, 0x00000000);
++		r1373f4_init(fuc);
++		ram_mask(fuc, 0x1373f0, 0x00000002, 0x00000001);
++		r1373f4_fini(fuc);
++		ram_mask(fuc, 0x10f830, 0x00c00000, 0x00240001);
++	} else
++	if (ram->from != 2 && ram->mode != 2) {
++		r1373f4_init(fuc);
++		r1373f4_fini(fuc);
++	}
++
++	if (ram_have(fuc, gpioMV)) {
++		u32 temp  = ram_mask(fuc, gpioMV, 0x3000, fuc->r_funcMV[mv]);
++		if (temp != ram_rd32(fuc, gpioMV)) {
++			ram_wr32(fuc, gpiotrig, 1);
++			ram_nsec(fuc, 64000);
++		}
++	}
++
++	if (next->bios.ramcfg_11_02_40 ||
++	    next->bios.ramcfg_11_07_10) {
++		ram_mask(fuc, 0x132040, 0x00010000, 0x00010000);
++		ram_nsec(fuc, 20000);
++	}
++
++	if (ram->from != 2 && ram->mode == 2) {
++		if (0 /*XXX: Titan */)
++			ram_mask(fuc, 0x10f200, 0x18000000, 0x18000000);
++		ram_mask(fuc, 0x10f800, 0x00000004, 0x00000000);
++		ram_mask(fuc, 0x1373f0, 0x00000000, 0x00000002);
++		ram_mask(fuc, 0x10f830, 0x00800001, 0x00408010);
++		r1373f4_init(fuc);
++		r1373f4_fini(fuc);
++		ram_mask(fuc, 0x10f808, 0x00000000, 0x00080000);
++		ram_mask(fuc, 0x10f200, 0x00808000, 0x00800000);
++	} else
++	if (ram->from == 2 && ram->mode == 2) {
++		ram_mask(fuc, 0x10f800, 0x00000004, 0x00000000);
++		r1373f4_init(fuc);
++		r1373f4_fini(fuc);
++	}
++
++	if (ram->mode != 2) /*XXX*/ {
++		if (next->bios.ramcfg_11_07_40)
++			ram_mask(fuc, 0x10f670, 0x80000000, 0x80000000);
++	}
++
++	ram_wr32(fuc, 0x10f65c, 0x00000011 * next->bios.rammap_11_11_0c);
++	ram_wr32(fuc, 0x10f6b8, 0x01010101 * next->bios.ramcfg_11_09);
++	ram_wr32(fuc, 0x10f6bc, 0x01010101 * next->bios.ramcfg_11_09);
++
++	if (!next->bios.ramcfg_11_07_08 && !next->bios.ramcfg_11_07_04) {
++		ram_wr32(fuc, 0x10f698, 0x01010101 * next->bios.ramcfg_11_04);
++		ram_wr32(fuc, 0x10f69c, 0x01010101 * next->bios.ramcfg_11_04);
++	} else
++	if (!next->bios.ramcfg_11_07_08) {
++		ram_wr32(fuc, 0x10f698, 0x00000000);
++		ram_wr32(fuc, 0x10f69c, 0x00000000);
++	}
++
++	if (ram->mode != 2) {
++		u32 data = 0x01000100 * next->bios.ramcfg_11_04;
++		ram_nuke(fuc, 0x10f694);
++		ram_mask(fuc, 0x10f694, 0xff00ff00, data);
++	}
++
++	if (ram->mode == 2 && next->bios.ramcfg_11_08_10)
++		data = 0x00000080;
++	else
++		data = 0x00000000;
++	ram_mask(fuc, 0x10f60c, 0x00000080, data);
++
++	mask = 0x00070000;
++	data = 0x00000000;
++	if (!next->bios.ramcfg_11_02_80)
++		data |= 0x03000000;
++	if (!next->bios.ramcfg_11_02_40)
++		data |= 0x00002000;
++	if (!next->bios.ramcfg_11_07_10)
++		data |= 0x00004000;
++	if (!next->bios.ramcfg_11_07_08)
++		data |= 0x00000003;
++	else
++		data |= 0x74000000;
++	ram_mask(fuc, 0x10f824, mask, data);
++
++	if (next->bios.ramcfg_11_01_08)
++		data = 0x00000000;
++	else
++		data = 0x00001000;
++	ram_mask(fuc, 0x10f200, 0x00001000, data);
++
++	if (ram_rd32(fuc, 0x10f670) & 0x80000000) {
++		ram_nsec(fuc, 10000);
++		ram_mask(fuc, 0x10f670, 0x80000000, 0x00000000);
++	}
++
++	if (next->bios.ramcfg_11_08_01)
++		data = 0x00100000;
++	else
++		data = 0x00000000;
++	ram_mask(fuc, 0x10f82c, 0x00100000, data);
++
++	data = 0x00000000;
++	if (next->bios.ramcfg_11_08_08)
++		data |= 0x00002000;
++	if (next->bios.ramcfg_11_08_04)
++		data |= 0x00001000;
++	if (next->bios.ramcfg_11_08_02)
++		data |= 0x00004000;
++	ram_mask(fuc, 0x10f830, 0x00007000, data);
++
++	/* PFB timing */
++	ram_mask(fuc, 0x10f248, 0xffffffff, next->bios.timing[10]);
++	ram_mask(fuc, 0x10f290, 0xffffffff, next->bios.timing[0]);
++	ram_mask(fuc, 0x10f294, 0xffffffff, next->bios.timing[1]);
++	ram_mask(fuc, 0x10f298, 0xffffffff, next->bios.timing[2]);
++	ram_mask(fuc, 0x10f29c, 0xffffffff, next->bios.timing[3]);
++	ram_mask(fuc, 0x10f2a0, 0xffffffff, next->bios.timing[4]);
++	ram_mask(fuc, 0x10f2a4, 0xffffffff, next->bios.timing[5]);
++	ram_mask(fuc, 0x10f2a8, 0xffffffff, next->bios.timing[6]);
++	ram_mask(fuc, 0x10f2ac, 0xffffffff, next->bios.timing[7]);
++	ram_mask(fuc, 0x10f2cc, 0xffffffff, next->bios.timing[8]);
++	ram_mask(fuc, 0x10f2e8, 0xffffffff, next->bios.timing[9]);
++
++	data = mask = 0x00000000;
++	if (ram->diff.ramcfg_11_08_20) {
++		if (next->bios.ramcfg_11_08_20)
++			data |= 0x01000000;
++		mask |= 0x01000000;
++	}
++	ram_mask(fuc, 0x10f200, mask, data);
++
++	data = mask = 0x00000000;
++	if (ram->diff.ramcfg_11_02_03) {
++		data |= next->bios.ramcfg_11_02_03 << 8;
++		mask |= 0x00000300;
++	}
++	if (ram->diff.ramcfg_11_01_10) {
++		if (next->bios.ramcfg_11_01_10)
++			data |= 0x70000000;
++		mask |= 0x70000000;
++	}
++	ram_mask(fuc, 0x10f604, mask, data);
++
++	data = mask = 0x00000000;
++	if (ram->diff.timing_20_30_07) {
++		data |= next->bios.timing_20_30_07 << 28;
++		mask |= 0x70000000;
++	}
++	if (ram->diff.ramcfg_11_01_01) {
++		if (next->bios.ramcfg_11_01_01)
++			data |= 0x00000100;
++		mask |= 0x00000100;
++	}
++	ram_mask(fuc, 0x10f614, mask, data);
++
++	data = mask = 0x00000000;
++	if (ram->diff.timing_20_30_07) {
++		data |= next->bios.timing_20_30_07 << 28;
++		mask |= 0x70000000;
++	}
++	if (ram->diff.ramcfg_11_01_02) {
++		if (next->bios.ramcfg_11_01_02)
++			data |= 0x00000100;
++		mask |= 0x00000100;
++	}
++	ram_mask(fuc, 0x10f610, mask, data);
++
++	mask = 0x33f00000;
++	data = 0x00000000;
++	if (!next->bios.ramcfg_11_01_04)
++		data |= 0x20200000;
++	if (!next->bios.ramcfg_11_07_80)
++		data |= 0x12800000;
++	/*XXX: see note above about there probably being some condition
++	 *     for the 10f824 stuff that uses ramcfg 3...
++	 */
++	if (next->bios.ramcfg_11_03_f0) {
++		if (next->bios.rammap_11_08_0c) {
++			if (!next->bios.ramcfg_11_07_80)
++				mask |= 0x00000020;
++			else
++				data |= 0x00000020;
++			mask |= 0x00000004;
++		}
++	} else {
++		mask |= 0x40000020;
++		data |= 0x00000004;
++	}
++
++	ram_mask(fuc, 0x10f808, mask, data);
++
++	ram_wr32(fuc, 0x10f870, 0x11111111 * next->bios.ramcfg_11_03_0f);
++
++	data = mask = 0x00000000;
++	if (ram->diff.ramcfg_11_02_03) {
++		data |= next->bios.ramcfg_11_02_03;
++		mask |= 0x00000003;
++	}
++	if (ram->diff.ramcfg_11_01_10) {
++		if (next->bios.ramcfg_11_01_10)
++			data |= 0x00000004;
++		mask |= 0x00000004;
++	}
++
++	if ((ram_mask(fuc, 0x100770, mask, data) & mask & 4) != (data & 4)) {
++		ram_mask(fuc, 0x100750, 0x00000008, 0x00000008);
++		ram_wr32(fuc, 0x100710, 0x00000000);
++		ram_wait(fuc, 0x100710, 0x80000000, 0x80000000, 200000);
++	}
++
++	data = next->bios.timing_20_30_07 << 8;
++	if (next->bios.ramcfg_11_01_01)
++		data |= 0x80000000;
++	ram_mask(fuc, 0x100778, 0x00000700, data);
++
++	ram_mask(fuc, 0x10f250, 0x000003f0, next->bios.timing_20_2c_003f << 4);
++	data = (next->bios.timing[10] & 0x7f000000) >> 24;
++	if (data < next->bios.timing_20_2c_1fc0)
++		data = next->bios.timing_20_2c_1fc0;
++	ram_mask(fuc, 0x10f24c, 0x7f000000, data << 24);
++	ram_mask(fuc, 0x10f224, 0x001f0000, next->bios.timing_20_30_f8 << 16);
++
++	ram_mask(fuc, 0x10fec4, 0x041e0f07, next->bios.timing_20_31_0800 << 26 |
++					    next->bios.timing_20_31_0780 << 17 |
++					    next->bios.timing_20_31_0078 << 8 |
++					    next->bios.timing_20_31_0007);
++	ram_mask(fuc, 0x10fec8, 0x00000027, next->bios.timing_20_31_8000 << 5 |
++					    next->bios.timing_20_31_7000);
++
++	ram_wr32(fuc, 0x10f090, 0x4000007e);
++	ram_nsec(fuc, 2000);
++	ram_wr32(fuc, 0x10f314, 0x00000001); /* PRECHARGE */
++	ram_wr32(fuc, 0x10f310, 0x00000001); /* REFRESH */
++	ram_wr32(fuc, 0x10f210, 0x80000000); /* REFRESH_AUTO = 1 */
++
++	if (next->bios.ramcfg_11_08_10 && (ram->mode == 2) /*XXX*/) {
++		u32 temp = ram_mask(fuc, 0x10f294, 0xff000000, 0x24000000);
++		gk104_ram_train(fuc, 0xbc0e0000, 0xa4010000); /*XXX*/
++		ram_nsec(fuc, 1000);
++		ram_wr32(fuc, 0x10f294, temp);
++	}
++
++	ram_mask(fuc, mr[3], 0xfff, ram->base.mr[3]);
++	ram_wr32(fuc, mr[0], ram->base.mr[0]);
++	ram_mask(fuc, mr[8], 0xfff, ram->base.mr[8]);
++	ram_nsec(fuc, 1000);
++	ram_mask(fuc, mr[1], 0xfff, ram->base.mr[1]);
++	ram_mask(fuc, mr[5], 0xfff, ram->base.mr[5] & ~0x004); /* LP3 later */
++	ram_mask(fuc, mr[6], 0xfff, ram->base.mr[6]);
++	ram_mask(fuc, mr[7], 0xfff, ram->base.mr[7]);
++
++	if (vc == 0 && ram_have(fuc, gpio2E)) {
++		u32 temp  = ram_mask(fuc, gpio2E, 0x3000, fuc->r_func2E[0]);
++		if (temp != ram_rd32(fuc, gpio2E)) {
++			ram_wr32(fuc, gpiotrig, 1);
++			ram_nsec(fuc, 20000);
++		}
++	}
++
++	ram_mask(fuc, 0x10f200, 0x80000000, 0x80000000);
++	ram_wr32(fuc, 0x10f318, 0x00000001); /* NOP? */
++	ram_mask(fuc, 0x10f200, 0x80000000, 0x00000000);
++	ram_nsec(fuc, 1000);
++	ram_nuts(ram, 0x10f200, 0x18808800, 0x00000000, 0x18808800);
++
++	data  = ram_rd32(fuc, 0x10f978);
++	data &= ~0x00046144;
++	data |=  0x0000000b;
++	if (!next->bios.ramcfg_11_07_08) {
++		if (!next->bios.ramcfg_11_07_04)
++			data |= 0x0000200c;
++		else
++			data |= 0x00000000;
++	} else {
++		data |= 0x00040044;
++	}
++	ram_wr32(fuc, 0x10f978, data);
++
++	if (ram->mode == 1) {
++		data = ram_rd32(fuc, 0x10f830) | 0x00000001;
++		ram_wr32(fuc, 0x10f830, data);
++	}
++
++	if (!next->bios.ramcfg_11_07_08) {
++		data = 0x88020000;
++		if ( next->bios.ramcfg_11_07_04)
++			data |= 0x10000000;
++		if (!next->bios.rammap_11_08_10)
++			data |= 0x00080000;
++	} else {
++		data = 0xa40e0000;
++	}
++	gk104_ram_train(fuc, 0xbc0f0000, data);
++	if (1) /* XXX: not always? */
++		ram_nsec(fuc, 1000);
++
++	if (ram->mode == 2) { /*XXX*/
++		ram_mask(fuc, 0x10f800, 0x00000004, 0x00000004);
++	}
++
++	/* LP3 */
++	if (ram_mask(fuc, mr[5], 0x004, ram->base.mr[5]) != ram->base.mr[5])
++		ram_nsec(fuc, 1000);
++
++	if (ram->mode != 2) {
++		ram_mask(fuc, 0x10f830, 0x01000000, 0x01000000);
++		ram_mask(fuc, 0x10f830, 0x01000000, 0x00000000);
++	}
++
++	if (next->bios.ramcfg_11_07_02)
++		gk104_ram_train(fuc, 0x80020000, 0x01000000);
++
++	ram_unblock(fuc);
++
++	if (ram->base.fb->subdev.device->disp)
++		ram_wr32(fuc, 0x62c000, 0x0f0f0f00);
++
++	if (next->bios.rammap_11_08_01)
++		data = 0x00000800;
++	else
++		data = 0x00000000;
++	ram_mask(fuc, 0x10f200, 0x00000800, data);
++	ram_nuts(ram, 0x10f200, 0x18808800, data, 0x18808800);
++	return 0;
++}
++
++/*******************************************************************************
++ * DDR3
++ ******************************************************************************/
++
++static void
++nvkm_sddr3_dll_reset(struct gk104_ramfuc *fuc)
++{
++	ram_nuke(fuc, mr[0]);
++	ram_mask(fuc, mr[0], 0x100, 0x100);
++	ram_mask(fuc, mr[0], 0x100, 0x000);
++}
++
++static void
++nvkm_sddr3_dll_disable(struct gk104_ramfuc *fuc)
++{
++	u32 mr1_old = ram_rd32(fuc, mr[1]);
++
++	if (!(mr1_old & 0x1)) {
++		ram_mask(fuc, mr[1], 0x1, 0x1);
++		ram_nsec(fuc, 1000);
++	}
++}
++
++static int
++gk104_ram_calc_sddr3(struct gk104_ram *ram, u32 freq)
++{
++	struct gk104_ramfuc *fuc = &ram->fuc;
++	const u32 rcoef = ((  ram->P1 << 16) | (ram->N1 << 8) | ram->M1);
++	const u32 runk0 = ram->fN1 << 16;
++	const u32 runk1 = ram->fN1;
++	struct nvkm_ram_data *next = ram->base.next;
++	int vc = !next->bios.ramcfg_11_02_08;
++	int mv = !next->bios.ramcfg_11_02_04;
++	u32 mask, data;
++
++	ram_mask(fuc, 0x10f808, 0x40000000, 0x40000000);
++	ram_block(fuc);
++
++	if (ram->base.fb->subdev.device->disp)
++		ram_wr32(fuc, 0x62c000, 0x0f0f0000);
++
++	if (vc == 1 && ram_have(fuc, gpio2E)) {
++		u32 temp  = ram_mask(fuc, gpio2E, 0x3000, fuc->r_func2E[1]);
++		if (temp != ram_rd32(fuc, gpio2E)) {
++			ram_wr32(fuc, gpiotrig, 1);
++			ram_nsec(fuc, 20000);
++		}
++	}
++
++	ram_mask(fuc, 0x10f200, 0x00000800, 0x00000000);
++	if (next->bios.ramcfg_11_03_f0)
++		ram_mask(fuc, 0x10f808, 0x04000000, 0x04000000);
++
++	ram_wr32(fuc, 0x10f314, 0x00000001); /* PRECHARGE */
++
++	if (next->bios.ramcfg_DLLoff)
++		nvkm_sddr3_dll_disable(fuc);
++
++	ram_wr32(fuc, 0x10f210, 0x00000000); /* REFRESH_AUTO = 0 */
++	ram_wr32(fuc, 0x10f310, 0x00000001); /* REFRESH */
++	ram_mask(fuc, 0x10f200, 0x80000000, 0x80000000);
++	ram_wr32(fuc, 0x10f310, 0x00000001); /* REFRESH */
++	ram_mask(fuc, 0x10f200, 0x80000000, 0x00000000);
++	ram_nsec(fuc, 1000);
++
++	ram_wr32(fuc, 0x10f090, 0x00000060);
++	ram_wr32(fuc, 0x10f090, 0xc000007e);
++
++	/*XXX: there does appear to be some kind of condition here, simply
++	 *     modifying these bits in the vbios from the default pl0
++	 *     entries shows no change.  however, the data does appear to
++	 *     be correct and may be required for the transition back
++	 */
++	mask = 0x00010000;
++	data = 0x00010000;
++
++	if (1) {
++		mask |= 0x800807e0;
++		data |= 0x800807e0;
++		switch (next->bios.ramcfg_11_03_c0) {
++		case 3: data &= ~0x00000040; break;
++		case 2: data &= ~0x00000100; break;
++		case 1: data &= ~0x80000000; break;
++		case 0: data &= ~0x00000400; break;
++		}
++
++		switch (next->bios.ramcfg_11_03_30) {
++		case 3: data &= ~0x00000020; break;
++		case 2: data &= ~0x00000080; break;
++		case 1: data &= ~0x00080000; break;
++		case 0: data &= ~0x00000200; break;
++		}
++	}
++
++	if (next->bios.ramcfg_11_02_80)
++		mask |= 0x03000000;
++	if (next->bios.ramcfg_11_02_40)
++		mask |= 0x00002000;
++	if (next->bios.ramcfg_11_07_10)
++		mask |= 0x00004000;
++	if (next->bios.ramcfg_11_07_08)
++		mask |= 0x00000003;
++	else
++		mask |= 0x14000000;
++	ram_mask(fuc, 0x10f824, mask, data);
++
++	ram_mask(fuc, 0x132040, 0x00010000, 0x00000000);
++
++	ram_mask(fuc, 0x1373f4, 0x00000000, 0x00010010);
++	data  = ram_rd32(fuc, 0x1373ec) & ~0x00030000;
++	data |= next->bios.ramcfg_11_03_30 << 16;
++	ram_wr32(fuc, 0x1373ec, data);
++	ram_mask(fuc, 0x1373f4, 0x00000003, 0x00000000);
++	ram_mask(fuc, 0x1373f4, 0x00000010, 0x00000000);
++
++	/* (re)program refpll, if required */
++	if ((ram_rd32(fuc, 0x132024) & 0xffffffff) != rcoef ||
++	    (ram_rd32(fuc, 0x132034) & 0x0000ffff) != runk1) {
++		ram_mask(fuc, 0x132000, 0x00000001, 0x00000000);
++		ram_mask(fuc, 0x132020, 0x00000001, 0x00000000);
++		ram_wr32(fuc, 0x137320, 0x00000000);
++		ram_mask(fuc, 0x132030, 0xffff0000, runk0);
++		ram_mask(fuc, 0x132034, 0x0000ffff, runk1);
++		ram_wr32(fuc, 0x132024, rcoef);
++		ram_mask(fuc, 0x132028, 0x00080000, 0x00080000);
++		ram_mask(fuc, 0x132020, 0x00000001, 0x00000001);
++		ram_wait(fuc, 0x137390, 0x00020000, 0x00020000, 64000);
++		ram_mask(fuc, 0x132028, 0x00080000, 0x00000000);
++	}
++
++	ram_mask(fuc, 0x1373f4, 0x00000010, 0x00000010);
++	ram_mask(fuc, 0x1373f4, 0x00000003, 0x00000001);
++	ram_mask(fuc, 0x1373f4, 0x00010000, 0x00000000);
++
++	if (ram_have(fuc, gpioMV)) {
++		u32 temp  = ram_mask(fuc, gpioMV, 0x3000, fuc->r_funcMV[mv]);
++		if (temp != ram_rd32(fuc, gpioMV)) {
++			ram_wr32(fuc, gpiotrig, 1);
++			ram_nsec(fuc, 64000);
++		}
++	}
++
++	if (next->bios.ramcfg_11_02_40 ||
++	    next->bios.ramcfg_11_07_10) {
++		ram_mask(fuc, 0x132040, 0x00010000, 0x00010000);
++		ram_nsec(fuc, 20000);
++	}
++
++	if (ram->mode != 2) /*XXX*/ {
++		if (next->bios.ramcfg_11_07_40)
++			ram_mask(fuc, 0x10f670, 0x80000000, 0x80000000);
++	}
++
++	ram_wr32(fuc, 0x10f65c, 0x00000011 * next->bios.rammap_11_11_0c);
++	ram_wr32(fuc, 0x10f6b8, 0x01010101 * next->bios.ramcfg_11_09);
++	ram_wr32(fuc, 0x10f6bc, 0x01010101 * next->bios.ramcfg_11_09);
++
++	mask = 0x00010000;
++	data = 0x00000000;
++	if (!next->bios.ramcfg_11_02_80)
++		data |= 0x03000000;
++	if (!next->bios.ramcfg_11_02_40)
++		data |= 0x00002000;
++	if (!next->bios.ramcfg_11_07_10)
++		data |= 0x00004000;
++	if (!next->bios.ramcfg_11_07_08)
++		data |= 0x00000003;
++	else
++		data |= 0x14000000;
++	ram_mask(fuc, 0x10f824, mask, data);
++	ram_nsec(fuc, 1000);
++
++	if (next->bios.ramcfg_11_08_01)
++		data = 0x00100000;
++	else
++		data = 0x00000000;
++	ram_mask(fuc, 0x10f82c, 0x00100000, data);
++
++	/* PFB timing */
++	ram_mask(fuc, 0x10f248, 0xffffffff, next->bios.timing[10]);
++	ram_mask(fuc, 0x10f290, 0xffffffff, next->bios.timing[0]);
++	ram_mask(fuc, 0x10f294, 0xffffffff, next->bios.timing[1]);
++	ram_mask(fuc, 0x10f298, 0xffffffff, next->bios.timing[2]);
++	ram_mask(fuc, 0x10f29c, 0xffffffff, next->bios.timing[3]);
++	ram_mask(fuc, 0x10f2a0, 0xffffffff, next->bios.timing[4]);
++	ram_mask(fuc, 0x10f2a4, 0xffffffff, next->bios.timing[5]);
++	ram_mask(fuc, 0x10f2a8, 0xffffffff, next->bios.timing[6]);
++	ram_mask(fuc, 0x10f2ac, 0xffffffff, next->bios.timing[7]);
++	ram_mask(fuc, 0x10f2cc, 0xffffffff, next->bios.timing[8]);
++	ram_mask(fuc, 0x10f2e8, 0xffffffff, next->bios.timing[9]);
++
++	mask = 0x33f00000;
++	data = 0x00000000;
++	if (!next->bios.ramcfg_11_01_04)
++		data |= 0x20200000;
++	if (!next->bios.ramcfg_11_07_80)
++		data |= 0x12800000;
++	/*XXX: see note above about there probably being some condition
++	 *     for the 10f824 stuff that uses ramcfg 3...
++	 */
++	if (next->bios.ramcfg_11_03_f0) {
++		if (next->bios.rammap_11_08_0c) {
++			if (!next->bios.ramcfg_11_07_80)
++				mask |= 0x00000020;
++			else
++				data |= 0x00000020;
++			mask |= 0x08000004;
++		}
++		data |= 0x04000000;
++	} else {
++		mask |= 0x44000020;
++		data |= 0x08000004;
++	}
++
++	ram_mask(fuc, 0x10f808, mask, data);
++
++	ram_wr32(fuc, 0x10f870, 0x11111111 * next->bios.ramcfg_11_03_0f);
++
++	ram_mask(fuc, 0x10f250, 0x000003f0, next->bios.timing_20_2c_003f << 4);
++
++	data = (next->bios.timing[10] & 0x7f000000) >> 24;
++	if (data < next->bios.timing_20_2c_1fc0)
++		data = next->bios.timing_20_2c_1fc0;
++	ram_mask(fuc, 0x10f24c, 0x7f000000, data << 24);
++
++	ram_mask(fuc, 0x10f224, 0x001f0000, next->bios.timing_20_30_f8 << 16);
++
++	ram_wr32(fuc, 0x10f090, 0x4000007f);
++	ram_nsec(fuc, 1000);
++
++	ram_wr32(fuc, 0x10f314, 0x00000001); /* PRECHARGE */
++	ram_wr32(fuc, 0x10f310, 0x00000001); /* REFRESH */
++	ram_wr32(fuc, 0x10f210, 0x80000000); /* REFRESH_AUTO = 1 */
++	ram_nsec(fuc, 1000);
++
++	if (!next->bios.ramcfg_DLLoff) {
++		ram_mask(fuc, mr[1], 0x1, 0x0);
++		nvkm_sddr3_dll_reset(fuc);
++	}
++
++	ram_mask(fuc, mr[2], 0x00000fff, ram->base.mr[2]);
++	ram_mask(fuc, mr[1], 0xffffffff, ram->base.mr[1]);
++	ram_wr32(fuc, mr[0], ram->base.mr[0]);
++	ram_nsec(fuc, 1000);
++
++	if (!next->bios.ramcfg_DLLoff) {
++		nvkm_sddr3_dll_reset(fuc);
++		ram_nsec(fuc, 1000);
++	}
++
++	if (vc == 0 && ram_have(fuc, gpio2E)) {
++		u32 temp  = ram_mask(fuc, gpio2E, 0x3000, fuc->r_func2E[0]);
++		if (temp != ram_rd32(fuc, gpio2E)) {
++			ram_wr32(fuc, gpiotrig, 1);
++			ram_nsec(fuc, 20000);
++		}
++	}
++
++	if (ram->mode != 2) {
++		ram_mask(fuc, 0x10f830, 0x01000000, 0x01000000);
++		ram_mask(fuc, 0x10f830, 0x01000000, 0x00000000);
++	}
++
++	ram_mask(fuc, 0x10f200, 0x80000000, 0x80000000);
++	ram_wr32(fuc, 0x10f318, 0x00000001); /* NOP? */
++	ram_mask(fuc, 0x10f200, 0x80000000, 0x00000000);
++	ram_nsec(fuc, 1000);
++
++	ram_unblock(fuc);
++
++	if (ram->base.fb->subdev.device->disp)
++		ram_wr32(fuc, 0x62c000, 0x0f0f0f00);
++
++	if (next->bios.rammap_11_08_01)
++		data = 0x00000800;
++	else
++		data = 0x00000000;
++	ram_mask(fuc, 0x10f200, 0x00000800, data);
++	return 0;
++}
++
++/*******************************************************************************
++ * main hooks
++ ******************************************************************************/
++
++static int
++gk104_ram_calc_data(struct gk104_ram *ram, u32 khz, struct nvkm_ram_data *data)
++{
++	struct nvkm_subdev *subdev = &ram->base.fb->subdev;
++	struct nvkm_ram_data *cfg;
++	u32 mhz = khz / 1000;
++
++	list_for_each_entry(cfg, &ram->cfg, head) {
++		if (mhz >= cfg->bios.rammap_min &&
++		    mhz <= cfg->bios.rammap_max) {
++			*data = *cfg;
++			data->freq = khz;
++			return 0;
++		}
++	}
++
++	nvkm_error(subdev, "ramcfg data for %dMHz not found\n", mhz);
++	return -EINVAL;
++}
++
++static int
++gk104_calc_pll_output(int fN, int M, int N, int P, int clk)
++{
++	return ((clk * N) + (((u16)(fN + 4096) * clk) >> 13)) / (M * P);
++}
++
++static int
++gk104_pll_calc_hiclk(int target_khz, int crystal,
++		int *N1, int *fN1, int *M1, int *P1,
++		int *N2, int *M2, int *P2)
++{
++	int best_err = target_khz, p_ref, n_ref;
++	bool upper = false;
++
++	*M1 = 1;
++	/* M has to be 1, otherwise it gets unstable */
++	*M2 = 1;
++	/* can be 1 or 2, sticking with 1 for simplicity */
++	*P2 = 1;
++
++	for (p_ref = 0x7; p_ref >= 0x5; --p_ref) {
++		for (n_ref = 0x25; n_ref <= 0x2b; ++n_ref) {
++			int cur_N, cur_clk, cur_err;
++
++			cur_clk = gk104_calc_pll_output(0, 1, n_ref, p_ref, crystal);
++			cur_N = target_khz / cur_clk;
++			cur_err = target_khz
++				- gk104_calc_pll_output(0xf000, 1, cur_N, 1, cur_clk);
++
++			/* we found a better combination */
++			if (cur_err < best_err) {
++				best_err = cur_err;
++				*N2 = cur_N;
++				*N1 = n_ref;
++				*P1 = p_ref;
++				upper = false;
++			}
++
++			cur_N += 1;
++			cur_err = gk104_calc_pll_output(0xf000, 1, cur_N, 1, cur_clk)
++				- target_khz;
++			if (cur_err < best_err) {
++				best_err = cur_err;
++				*N2 = cur_N;
++				*N1 = n_ref;
++				*P1 = p_ref;
++				upper = true;
++			}
++		}
++	}
++
++	/* adjust fN to get closer to the target clock */
++	*fN1 = (u16)((((best_err / *N2 * *P2) * (*P1 * *M1)) << 13) / crystal);
++	if (upper)
++		*fN1 = (u16)(1 - *fN1);
++
++	return gk104_calc_pll_output(*fN1, 1, *N1, *P1, crystal);
++}
++
++static int
++gk104_ram_calc_xits(struct gk104_ram *ram, struct nvkm_ram_data *next)
++{
++	struct gk104_ramfuc *fuc = &ram->fuc;
++	struct nvkm_subdev *subdev = &ram->base.fb->subdev;
++	int refclk, i;
++	int ret;
++
++	ret = ram_init(fuc, ram->base.fb);
++	if (ret)
++		return ret;
++
++	ram->mode = (next->freq > fuc->refpll.vco1.max_freq) ? 2 : 1;
++	ram->from = ram_rd32(fuc, 0x1373f4) & 0x0000000f;
++
++	/* XXX: this is *not* what nvidia do.  on fermi nvidia generally
++	 * select, based on some unknown condition, one of the two possible
++	 * reference frequencies listed in the vbios table for mempll and
++	 * program refpll to that frequency.
++	 *
++	 * so far, i've seen very weird values being chosen by nvidia on
++	 * kepler boards, no idea how/why they're chosen.
++	 */
++	refclk = next->freq;
++	if (ram->mode == 2) {
++		ret = gk104_pll_calc_hiclk(next->freq, subdev->device->crystal,
++				&ram->N1, &ram->fN1, &ram->M1, &ram->P1,
++				&ram->N2, &ram->M2, &ram->P2);
++		fuc->mempll.refclk = ret;
++		if (ret <= 0) {
++			nvkm_error(subdev, "unable to calc plls\n");
++			return -EINVAL;
++		}
++		nvkm_debug(subdev, "successfully calced PLLs for clock %i kHz"
++				" (refclock: %i kHz)\n", next->freq, ret);
++	} else {
++		/* calculate refpll coefficients */
++		ret = gt215_pll_calc(subdev, &fuc->refpll, refclk, &ram->N1,
++				     &ram->fN1, &ram->M1, &ram->P1);
++		fuc->mempll.refclk = ret;
++		if (ret <= 0) {
++			nvkm_error(subdev, "unable to calc refpll\n");
++			return -EINVAL;
++		}
++	}
++
++	for (i = 0; i < ARRAY_SIZE(fuc->r_mr); i++) {
++		if (ram_have(fuc, mr[i]))
++			ram->base.mr[i] = ram_rd32(fuc, mr[i]);
++	}
++	ram->base.freq = next->freq;
++
++	switch (ram->base.type) {
++	case NVKM_RAM_TYPE_DDR3:
++		ret = nvkm_sddr3_calc(&ram->base);
++		if (ret == 0)
++			ret = gk104_ram_calc_sddr3(ram, next->freq);
++		break;
++	case NVKM_RAM_TYPE_GDDR5:
++		ret = nvkm_gddr5_calc(&ram->base, ram->pnuts != 0);
++		if (ret == 0)
++			ret = gk104_ram_calc_gddr5(ram, next->freq);
++		break;
++	default:
++		ret = -ENOSYS;
++		break;
++	}
++
++	return ret;
++}
++
++int
++gk104_ram_calc(struct nvkm_ram *base, u32 freq)
++{
++	struct gk104_ram *ram = gk104_ram(base);
++	struct nvkm_clk *clk = ram->base.fb->subdev.device->clk;
++	struct nvkm_ram_data *xits = &ram->base.xition;
++	struct nvkm_ram_data *copy;
++	int ret;
++
++	if (ram->base.next == NULL) {
++		ret = gk104_ram_calc_data(ram,
++					  nvkm_clk_read(clk, nv_clk_src_mem),
++					  &ram->base.former);
++		if (ret)
++			return ret;
++
++		ret = gk104_ram_calc_data(ram, freq, &ram->base.target);
++		if (ret)
++			return ret;
++
++		if (ram->base.target.freq < ram->base.former.freq) {
++			*xits = ram->base.target;
++			copy = &ram->base.former;
++		} else {
++			*xits = ram->base.former;
++			copy = &ram->base.target;
++		}
++
++		xits->bios.ramcfg_11_02_04 = copy->bios.ramcfg_11_02_04;
++		xits->bios.ramcfg_11_02_03 = copy->bios.ramcfg_11_02_03;
++		xits->bios.timing_20_30_07 = copy->bios.timing_20_30_07;
++
++		ram->base.next = &ram->base.target;
++		if (memcmp(xits, &ram->base.former, sizeof(xits->bios)))
++			ram->base.next = &ram->base.xition;
++	} else {
++		BUG_ON(ram->base.next != &ram->base.xition);
++		ram->base.next = &ram->base.target;
++	}
++
++	return gk104_ram_calc_xits(ram, ram->base.next);
++}
++
++static void
++gk104_ram_prog_0(struct gk104_ram *ram, u32 freq)
++{
++	struct nvkm_device *device = ram->base.fb->subdev.device;
++	struct nvkm_ram_data *cfg;
++	u32 mhz = freq / 1000;
++	u32 mask, data;
++
++	list_for_each_entry(cfg, &ram->cfg, head) {
++		if (mhz >= cfg->bios.rammap_min &&
++		    mhz <= cfg->bios.rammap_max)
++			break;
++	}
++
++	if (&cfg->head == &ram->cfg)
++		return;
++
++	if (mask = 0, data = 0, ram->diff.rammap_11_0a_03fe) {
++		data |= cfg->bios.rammap_11_0a_03fe << 12;
++		mask |= 0x001ff000;
++	}
++	if (ram->diff.rammap_11_09_01ff) {
++		data |= cfg->bios.rammap_11_09_01ff;
++		mask |= 0x000001ff;
++	}
++	nvkm_mask(device, 0x10f468, mask, data);
++
++	if (mask = 0, data = 0, ram->diff.rammap_11_0a_0400) {
++		data |= cfg->bios.rammap_11_0a_0400;
++		mask |= 0x00000001;
++	}
++	nvkm_mask(device, 0x10f420, mask, data);
++
++	if (mask = 0, data = 0, ram->diff.rammap_11_0a_0800) {
++		data |= cfg->bios.rammap_11_0a_0800;
++		mask |= 0x00000001;
++	}
++	nvkm_mask(device, 0x10f430, mask, data);
++
++	if (mask = 0, data = 0, ram->diff.rammap_11_0b_01f0) {
++		data |= cfg->bios.rammap_11_0b_01f0;
++		mask |= 0x0000001f;
++	}
++	nvkm_mask(device, 0x10f400, mask, data);
++
++	if (mask = 0, data = 0, ram->diff.rammap_11_0b_0200) {
++		data |= cfg->bios.rammap_11_0b_0200 << 9;
++		mask |= 0x00000200;
++	}
++	nvkm_mask(device, 0x10f410, mask, data);
++
++	if (mask = 0, data = 0, ram->diff.rammap_11_0d) {
++		data |= cfg->bios.rammap_11_0d << 16;
++		mask |= 0x00ff0000;
++	}
++	if (ram->diff.rammap_11_0f) {
++		data |= cfg->bios.rammap_11_0f << 8;
++		mask |= 0x0000ff00;
++	}
++	nvkm_mask(device, 0x10f440, mask, data);
++
++	if (mask = 0, data = 0, ram->diff.rammap_11_0e) {
++		data |= cfg->bios.rammap_11_0e << 8;
++		mask |= 0x0000ff00;
++	}
++	if (ram->diff.rammap_11_0b_0800) {
++		data |= cfg->bios.rammap_11_0b_0800 << 7;
++		mask |= 0x00000080;
++	}
++	if (ram->diff.rammap_11_0b_0400) {
++		data |= cfg->bios.rammap_11_0b_0400 << 5;
++		mask |= 0x00000020;
++	}
++	nvkm_mask(device, 0x10f444, mask, data);
++}
++
++int
++gk104_ram_prog(struct nvkm_ram *base)
++{
++	struct gk104_ram *ram = gk104_ram(base);
++	struct gk104_ramfuc *fuc = &ram->fuc;
++	struct nvkm_device *device = ram->base.fb->subdev.device;
++	struct nvkm_ram_data *next = ram->base.next;
++
++	if (!nvkm_boolopt(device->cfgopt, "NvMemExec", true)) {
++		ram_exec(fuc, false);
++		return (ram->base.next == &ram->base.xition);
++	}
++
++	gk104_ram_prog_0(ram, 1000);
++	ram_exec(fuc, true);
++	gk104_ram_prog_0(ram, next->freq);
++
++	return (ram->base.next == &ram->base.xition);
++}
++
++void
++gk104_ram_tidy(struct nvkm_ram *base)
++{
++	struct gk104_ram *ram = gk104_ram(base);
++	ram->base.next = NULL;
++	ram_exec(&ram->fuc, false);
++}
++
++struct gk104_ram_train {
++	u16 mask;
++	struct nvbios_M0209S remap;
++	struct nvbios_M0209S type00;
++	struct nvbios_M0209S type01;
++	struct nvbios_M0209S type04;
++	struct nvbios_M0209S type06;
++	struct nvbios_M0209S type07;
++	struct nvbios_M0209S type08;
++	struct nvbios_M0209S type09;
++};
++
++static int
++gk104_ram_train_type(struct nvkm_ram *ram, int i, u8 ramcfg,
++		     struct gk104_ram_train *train)
++{
++	struct nvkm_bios *bios = ram->fb->subdev.device->bios;
++	struct nvbios_M0205E M0205E;
++	struct nvbios_M0205S M0205S;
++	struct nvbios_M0209E M0209E;
++	struct nvbios_M0209S *remap = &train->remap;
++	struct nvbios_M0209S *value;
++	u8  ver, hdr, cnt, len;
++	u32 data;
++
++	/* determine type of data for this index */
++	if (!(data = nvbios_M0205Ep(bios, i, &ver, &hdr, &cnt, &len, &M0205E)))
++		return -ENOENT;
++
++	switch (M0205E.type) {
++	case 0x00: value = &train->type00; break;
++	case 0x01: value = &train->type01; break;
++	case 0x04: value = &train->type04; break;
++	case 0x06: value = &train->type06; break;
++	case 0x07: value = &train->type07; break;
++	case 0x08: value = &train->type08; break;
++	case 0x09: value = &train->type09; break;
++	default:
++		return 0;
++	}
++
++	/* training data index determined by ramcfg strap */
++	if (!(data = nvbios_M0205Sp(bios, i, ramcfg, &ver, &hdr, &M0205S)))
++		return -EINVAL;
++	i = M0205S.data;
++
++	/* training data format information */
++	if (!(data = nvbios_M0209Ep(bios, i, &ver, &hdr, &cnt, &len, &M0209E)))
++		return -EINVAL;
++
++	/* ... and the raw data */
++	if (!(data = nvbios_M0209Sp(bios, i, 0, &ver, &hdr, value)))
++		return -EINVAL;
++
++	if (M0209E.v02_07 == 2) {
++		/* of course! why wouldn't we have a pointer to another entry
++		 * in the same table, and use the first one as an array of
++		 * remap indices...
++		 */
++		if (!(data = nvbios_M0209Sp(bios, M0209E.v03, 0, &ver, &hdr,
++					    remap)))
++			return -EINVAL;
++
++		for (i = 0; i < ARRAY_SIZE(value->data); i++)
++			value->data[i] = remap->data[value->data[i]];
++	} else
++	if (M0209E.v02_07 != 1)
++		return -EINVAL;
++
++	train->mask |= 1 << M0205E.type;
++	return 0;
++}
++
++static int
++gk104_ram_train_init_0(struct nvkm_ram *ram, struct gk104_ram_train *train)
++{
++	struct nvkm_subdev *subdev = &ram->fb->subdev;
++	struct nvkm_device *device = subdev->device;
++	int i, j;
++
++	if ((train->mask & 0x03d3) != 0x03d3) {
++		nvkm_warn(subdev, "missing link training data\n");
++		return -EINVAL;
++	}
++
++	for (i = 0; i < 0x30; i++) {
++		for (j = 0; j < 8; j += 4) {
++			nvkm_wr32(device, 0x10f968 + j, 0x00000000 | (i << 8));
++			nvkm_wr32(device, 0x10f920 + j, 0x00000000 |
++						   train->type08.data[i] << 4 |
++						   train->type06.data[i]);
++			nvkm_wr32(device, 0x10f918 + j, train->type00.data[i]);
++			nvkm_wr32(device, 0x10f920 + j, 0x00000100 |
++						   train->type09.data[i] << 4 |
++						   train->type07.data[i]);
++			nvkm_wr32(device, 0x10f918 + j, train->type01.data[i]);
++		}
++	}
++
++	for (j = 0; j < 8; j += 4) {
++		for (i = 0; i < 0x100; i++) {
++			nvkm_wr32(device, 0x10f968 + j, i);
++			nvkm_wr32(device, 0x10f900 + j, train->type04.data[i]);
++		}
++	}
++
++	return 0;
++}
++
++static int
++gk104_ram_train_init(struct nvkm_ram *ram)
++{
++	u8 ramcfg = nvbios_ramcfg_index(&ram->fb->subdev);
++	struct gk104_ram_train *train;
++	int ret, i;
++
++	if (!(train = kzalloc(sizeof(*train), GFP_KERNEL)))
++		return -ENOMEM;
++
++	for (i = 0; i < 0x100; i++) {
++		ret = gk104_ram_train_type(ram, i, ramcfg, train);
++		if (ret && ret != -ENOENT)
++			break;
++	}
++
++	switch (ram->type) {
++	case NVKM_RAM_TYPE_GDDR5:
++		ret = gk104_ram_train_init_0(ram, train);
++		break;
++	default:
++		ret = 0;
++		break;
++	}
++
++	kfree(train);
++	return ret;
++}
++
++int
++gk104_ram_init(struct nvkm_ram *ram)
++{
++	struct nvkm_subdev *subdev = &ram->fb->subdev;
++	struct nvkm_device *device = subdev->device;
++	struct nvkm_bios *bios = device->bios;
++	u8  ver, hdr, cnt, len, snr, ssz;
++	u32 data, save;
++	int i;
++
++	/* run a bunch of tables from rammap table.  there's actually
++	 * individual pointers for each rammap entry too, but, nvidia
++	 * seem to just run the last two entries' scripts early on in
++	 * their init, and never again.. we'll just run 'em all once
++	 * for now.
++	 *
++	 * i strongly suspect that each script is for a separate mode
++	 * (likely selected by 0x10f65c's lower bits?), and the
++	 * binary driver skips the one that's already been setup by
++	 * the init tables.
++	 */
++	data = nvbios_rammapTe(bios, &ver, &hdr, &cnt, &len, &snr, &ssz);
++	if (!data || hdr < 0x15)
++		return -EINVAL;
++
++	cnt  = nvbios_rd08(bios, data + 0x14); /* guess at count */
++	data = nvbios_rd32(bios, data + 0x10); /* guess u32... */
++	save = nvkm_rd32(device, 0x10f65c) & 0x000000f0;
++	for (i = 0; i < cnt; i++, data += 4) {
++		if (i != save >> 4) {
++			nvkm_mask(device, 0x10f65c, 0x000000f0, i << 4);
++			nvbios_init(subdev, nvbios_rd32(bios, data));
++		}
++	}
++	nvkm_mask(device, 0x10f65c, 0x000000f0, save);
++	nvkm_mask(device, 0x10f584, 0x11000000, 0x00000000);
++	nvkm_wr32(device, 0x10ecc0, 0xffffffff);
++	nvkm_mask(device, 0x10f160, 0x00000010, 0x00000010);
++
++	return gk104_ram_train_init(ram);
++}
++
++static int
++gk104_ram_ctor_data(struct gk104_ram *ram, u8 ramcfg, int i)
++{
++	struct nvkm_bios *bios = ram->base.fb->subdev.device->bios;
++	struct nvkm_ram_data *cfg;
++	struct nvbios_ramcfg *d = &ram->diff;
++	struct nvbios_ramcfg *p, *n;
++	u8  ver, hdr, cnt, len;
++	u32 data;
++	int ret;
++
++	if (!(cfg = kmalloc(sizeof(*cfg), GFP_KERNEL)))
++		return -ENOMEM;
++	p = &list_last_entry(&ram->cfg, typeof(*cfg), head)->bios;
++	n = &cfg->bios;
++
++	/* memory config data for a range of target frequencies */
++	data = nvbios_rammapEp(bios, i, &ver, &hdr, &cnt, &len, &cfg->bios);
++	if (ret = -ENOENT, !data)
++		goto done;
++	if (ret = -ENOSYS, ver != 0x11 || hdr < 0x12)
++		goto done;
++
++	/* ... and a portion specific to the attached memory */
++	data = nvbios_rammapSp(bios, data, ver, hdr, cnt, len, ramcfg,
++			       &ver, &hdr, &cfg->bios);
++	if (ret = -EINVAL, !data)
++		goto done;
++	if (ret = -ENOSYS, ver != 0x11 || hdr < 0x0a)
++		goto done;
++
++	/* lookup memory timings, if bios says they're present */
++	if (cfg->bios.ramcfg_timing != 0xff) {
++		data = nvbios_timingEp(bios, cfg->bios.ramcfg_timing,
++				       &ver, &hdr, &cnt, &len,
++				       &cfg->bios);
++		if (ret = -EINVAL, !data)
++			goto done;
++		if (ret = -ENOSYS, ver != 0x20 || hdr < 0x33)
++			goto done;
++	}
++
++	list_add_tail(&cfg->head, &ram->cfg);
++	if (ret = 0, i == 0)
++		goto done;
++
++	d->rammap_11_0a_03fe |= p->rammap_11_0a_03fe != n->rammap_11_0a_03fe;
++	d->rammap_11_09_01ff |= p->rammap_11_09_01ff != n->rammap_11_09_01ff;
++	d->rammap_11_0a_0400 |= p->rammap_11_0a_0400 != n->rammap_11_0a_0400;
++	d->rammap_11_0a_0800 |= p->rammap_11_0a_0800 != n->rammap_11_0a_0800;
++	d->rammap_11_0b_01f0 |= p->rammap_11_0b_01f0 != n->rammap_11_0b_01f0;
++	d->rammap_11_0b_0200 |= p->rammap_11_0b_0200 != n->rammap_11_0b_0200;
++	d->rammap_11_0d |= p->rammap_11_0d != n->rammap_11_0d;
++	d->rammap_11_0f |= p->rammap_11_0f != n->rammap_11_0f;
++	d->rammap_11_0e |= p->rammap_11_0e != n->rammap_11_0e;
++	d->rammap_11_0b_0800 |= p->rammap_11_0b_0800 != n->rammap_11_0b_0800;
++	d->rammap_11_0b_0400 |= p->rammap_11_0b_0400 != n->rammap_11_0b_0400;
++	d->ramcfg_11_01_01 |= p->ramcfg_11_01_01 != n->ramcfg_11_01_01;
++	d->ramcfg_11_01_02 |= p->ramcfg_11_01_02 != n->ramcfg_11_01_02;
++	d->ramcfg_11_01_10 |= p->ramcfg_11_01_10 != n->ramcfg_11_01_10;
++	d->ramcfg_11_02_03 |= p->ramcfg_11_02_03 != n->ramcfg_11_02_03;
++	d->ramcfg_11_08_20 |= p->ramcfg_11_08_20 != n->ramcfg_11_08_20;
++	d->timing_20_30_07 |= p->timing_20_30_07 != n->timing_20_30_07;
++done:
++	if (ret)
++		kfree(cfg);
++	return ret;
++}
++
++void *
++gk104_ram_dtor(struct nvkm_ram *base)
++{
++	struct gk104_ram *ram = gk104_ram(base);
++	struct nvkm_ram_data *cfg, *tmp;
++
++	list_for_each_entry_safe(cfg, tmp, &ram->cfg, head) {
++		kfree(cfg);
++	}
++
++	return ram;
++}
++
++int
++gk104_ram_new_(const struct nvkm_ram_func *func, struct nvkm_fb *fb,
++	       struct nvkm_ram **pram)
++{
++	struct nvkm_subdev *subdev = &fb->subdev;
++	struct nvkm_device *device = subdev->device;
++	struct nvkm_bios *bios = device->bios;
++	struct dcb_gpio_func gpio;
++	struct gk104_ram *ram;
++	int ret, i;
++	u8  ramcfg = nvbios_ramcfg_index(subdev);
++	u32 tmp;
++
++	if (!(ram = kzalloc(sizeof(*ram), GFP_KERNEL)))
++		return -ENOMEM;
++	*pram = &ram->base;
++
++	ret = gf100_ram_ctor(func, fb, &ram->base);
++	if (ret)
++		return ret;
++
++	INIT_LIST_HEAD(&ram->cfg);
++
++	/* calculate a mask of differently configured memory partitions,
++	 * because, of course reclocking wasn't complicated enough
++	 * already without having to treat some of them differently to
++	 * the others....
++	 */
++	ram->parts = nvkm_rd32(device, 0x022438);
++	ram->pmask = nvkm_rd32(device, 0x022554);
++	ram->pnuts = 0;
++	for (i = 0, tmp = 0; i < ram->parts; i++) {
++		if (!(ram->pmask & (1 << i))) {
++			u32 cfg1 = nvkm_rd32(device, 0x110204 + (i * 0x1000));
++			if (tmp && tmp != cfg1) {
++				ram->pnuts |= (1 << i);
++				continue;
++			}
++			tmp = cfg1;
++		}
++	}
++
++	/* parse bios data for all rammap table entries up-front, and
++	 * build information on whether certain fields differ between
++	 * any of the entries.
++	 *
++	 * the binary driver appears to completely ignore some fields
++	 * when all entries contain the same value.  at first, it was
++	 * hoped that these were mere optimisations and the bios init
++	 * tables had configured as per the values here, but there is
++	 * evidence now to suggest that this isn't the case and we do
++	 * need to treat this condition as a "don't touch" indicator.
++	 */
++	for (i = 0; !ret; i++) {
++		ret = gk104_ram_ctor_data(ram, ramcfg, i);
++		if (ret && ret != -ENOENT) {
++			nvkm_error(subdev, "failed to parse ramcfg data\n");
++			return ret;
++		}
++	}
++
++	/* parse bios data for both pll's */
++	ret = nvbios_pll_parse(bios, 0x0c, &ram->fuc.refpll);
++	if (ret) {
++		nvkm_error(subdev, "mclk refpll data not found\n");
++		return ret;
++	}
++
++	ret = nvbios_pll_parse(bios, 0x04, &ram->fuc.mempll);
++	if (ret) {
++		nvkm_error(subdev, "mclk pll data not found\n");
++		return ret;
++	}
++
++	/* lookup memory voltage gpios */
++	ret = nvkm_gpio_find(device->gpio, 0, 0x18, DCB_GPIO_UNUSED, &gpio);
++	if (ret == 0) {
++		ram->fuc.r_gpioMV = ramfuc_reg(0x00d610 + (gpio.line * 0x04));
++		ram->fuc.r_funcMV[0] = (gpio.log[0] ^ 2) << 12;
++		ram->fuc.r_funcMV[1] = (gpio.log[1] ^ 2) << 12;
++	}
++
++	ret = nvkm_gpio_find(device->gpio, 0, 0x2e, DCB_GPIO_UNUSED, &gpio);
++	if (ret == 0) {
++		ram->fuc.r_gpio2E = ramfuc_reg(0x00d610 + (gpio.line * 0x04));
++		ram->fuc.r_func2E[0] = (gpio.log[0] ^ 2) << 12;
++		ram->fuc.r_func2E[1] = (gpio.log[1] ^ 2) << 12;
++	}
++
++	ram->fuc.r_gpiotrig = ramfuc_reg(0x00d604);
++
++	ram->fuc.r_0x132020 = ramfuc_reg(0x132020);
++	ram->fuc.r_0x132028 = ramfuc_reg(0x132028);
++	ram->fuc.r_0x132024 = ramfuc_reg(0x132024);
++	ram->fuc.r_0x132030 = ramfuc_reg(0x132030);
++	ram->fuc.r_0x132034 = ramfuc_reg(0x132034);
++	ram->fuc.r_0x132000 = ramfuc_reg(0x132000);
++	ram->fuc.r_0x132004 = ramfuc_reg(0x132004);
++	ram->fuc.r_0x132040 = ramfuc_reg(0x132040);
++
++	ram->fuc.r_0x10f248 = ramfuc_reg(0x10f248);
++	ram->fuc.r_0x10f290 = ramfuc_reg(0x10f290);
++	ram->fuc.r_0x10f294 = ramfuc_reg(0x10f294);
++	ram->fuc.r_0x10f298 = ramfuc_reg(0x10f298);
++	ram->fuc.r_0x10f29c = ramfuc_reg(0x10f29c);
++	ram->fuc.r_0x10f2a0 = ramfuc_reg(0x10f2a0);
++	ram->fuc.r_0x10f2a4 = ramfuc_reg(0x10f2a4);
++	ram->fuc.r_0x10f2a8 = ramfuc_reg(0x10f2a8);
++	ram->fuc.r_0x10f2ac = ramfuc_reg(0x10f2ac);
++	ram->fuc.r_0x10f2cc = ramfuc_reg(0x10f2cc);
++	ram->fuc.r_0x10f2e8 = ramfuc_reg(0x10f2e8);
++	ram->fuc.r_0x10f250 = ramfuc_reg(0x10f250);
++	ram->fuc.r_0x10f24c = ramfuc_reg(0x10f24c);
++	ram->fuc.r_0x10fec4 = ramfuc_reg(0x10fec4);
++	ram->fuc.r_0x10fec8 = ramfuc_reg(0x10fec8);
++	ram->fuc.r_0x10f604 = ramfuc_reg(0x10f604);
++	ram->fuc.r_0x10f614 = ramfuc_reg(0x10f614);
++	ram->fuc.r_0x10f610 = ramfuc_reg(0x10f610);
++	ram->fuc.r_0x100770 = ramfuc_reg(0x100770);
++	ram->fuc.r_0x100778 = ramfuc_reg(0x100778);
++	ram->fuc.r_0x10f224 = ramfuc_reg(0x10f224);
++
++	ram->fuc.r_0x10f870 = ramfuc_reg(0x10f870);
++	ram->fuc.r_0x10f698 = ramfuc_reg(0x10f698);
++	ram->fuc.r_0x10f694 = ramfuc_reg(0x10f694);
++	ram->fuc.r_0x10f6b8 = ramfuc_reg(0x10f6b8);
++	ram->fuc.r_0x10f808 = ramfuc_reg(0x10f808);
++	ram->fuc.r_0x10f670 = ramfuc_reg(0x10f670);
++	ram->fuc.r_0x10f60c = ramfuc_reg(0x10f60c);
++	ram->fuc.r_0x10f830 = ramfuc_reg(0x10f830);
++	ram->fuc.r_0x1373ec = ramfuc_reg(0x1373ec);
++	ram->fuc.r_0x10f800 = ramfuc_reg(0x10f800);
++	ram->fuc.r_0x10f82c = ramfuc_reg(0x10f82c);
++
++	ram->fuc.r_0x10f978 = ramfuc_reg(0x10f978);
++	ram->fuc.r_0x10f910 = ramfuc_reg(0x10f910);
++	ram->fuc.r_0x10f914 = ramfuc_reg(0x10f914);
++
++	switch (ram->base.type) {
++	case NVKM_RAM_TYPE_GDDR5:
++		ram->fuc.r_mr[0] = ramfuc_reg(0x10f300);
++		ram->fuc.r_mr[1] = ramfuc_reg(0x10f330);
++		ram->fuc.r_mr[2] = ramfuc_reg(0x10f334);
++		ram->fuc.r_mr[3] = ramfuc_reg(0x10f338);
++		ram->fuc.r_mr[4] = ramfuc_reg(0x10f33c);
++		ram->fuc.r_mr[5] = ramfuc_reg(0x10f340);
++		ram->fuc.r_mr[6] = ramfuc_reg(0x10f344);
++		ram->fuc.r_mr[7] = ramfuc_reg(0x10f348);
++		ram->fuc.r_mr[8] = ramfuc_reg(0x10f354);
++		ram->fuc.r_mr[15] = ramfuc_reg(0x10f34c);
++		break;
++	case NVKM_RAM_TYPE_DDR3:
++		ram->fuc.r_mr[0] = ramfuc_reg(0x10f300);
++		ram->fuc.r_mr[1] = ramfuc_reg(0x10f304);
++		ram->fuc.r_mr[2] = ramfuc_reg(0x10f320);
++		break;
++	default:
++		break;
++	}
++
++	ram->fuc.r_0x62c000 = ramfuc_reg(0x62c000);
++	ram->fuc.r_0x10f200 = ramfuc_reg(0x10f200);
++	ram->fuc.r_0x10f210 = ramfuc_reg(0x10f210);
++	ram->fuc.r_0x10f310 = ramfuc_reg(0x10f310);
++	ram->fuc.r_0x10f314 = ramfuc_reg(0x10f314);
++	ram->fuc.r_0x10f318 = ramfuc_reg(0x10f318);
++	ram->fuc.r_0x10f090 = ramfuc_reg(0x10f090);
++	ram->fuc.r_0x10f69c = ramfuc_reg(0x10f69c);
++	ram->fuc.r_0x10f824 = ramfuc_reg(0x10f824);
++	ram->fuc.r_0x1373f0 = ramfuc_reg(0x1373f0);
++	ram->fuc.r_0x1373f4 = ramfuc_reg(0x1373f4);
++	ram->fuc.r_0x137320 = ramfuc_reg(0x137320);
++	ram->fuc.r_0x10f65c = ramfuc_reg(0x10f65c);
++	ram->fuc.r_0x10f6bc = ramfuc_reg(0x10f6bc);
++	ram->fuc.r_0x100710 = ramfuc_reg(0x100710);
++	ram->fuc.r_0x100750 = ramfuc_reg(0x100750);
++	return 0;
++}
++
++static const struct nvkm_ram_func
++gk104_ram = {
++	.upper = 0x0200000000ULL,
++	.probe_fbp = gf100_ram_probe_fbp,
++	.probe_fbp_amount = gf108_ram_probe_fbp_amount,
++	.probe_fbpa_amount = gf100_ram_probe_fbpa_amount,
++	.dtor = gk104_ram_dtor,
++	.init = gk104_ram_init,
++	.calc = gk104_ram_calc,
++	.prog = gk104_ram_prog,
++	.tidy = gk104_ram_tidy,
++};
++
++int
++gk104_ram_new(struct nvkm_fb *fb, struct nvkm_ram **pram)
++{
++	return gk104_ram_new_(&gk104_ram, fb, pram);
++}
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/pmu/gt215.c b/drivers/gpu/drm/nouveau/nvkm/subdev/pmu/gt215.c
+index 3feace023..9b2890686 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/pmu/gt215.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/pmu/gt215.c
+@@ -188,7 +188,7 @@ gt215_pmu_recv(struct nvkm_pmu *pmu)
+ 	}
+ 
+ 	/* read the packet */
+-	nvkm_wr32(device, 0x10a1c0, 0x01000000 | (((addr & 0x07) << 4) +
++	nvkm_wr32(device, 0x10a1c0, 0x02000000 | (((addr & 0x07) << 4) +
+ 				pmu->recv.base));
+ 	process = nvkm_rd32(device, 0x10a1c4);
+ 	message = nvkm_rd32(device, 0x10a1c4);
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gf100.c b/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gf100.c
+index 5ae691332..d2d79b954 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gf100.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gf100.c
+@@ -41,12 +41,16 @@ gf100_clkgate_init(struct nvkm_therm *therm,
+ 		next = init->addr + init->count * 8;
+ 		addr = init->addr;
+ 
+-		nvkm_trace(&therm->subdev, "{ 0x%06x, %d, 0x%08x }\n",
+-			   init->addr, init->count, init->data);
++		nvkm_trace(&therm->subdev,
++			   "{ 0x%06x, %d, 0x%08x, 0x%08x }\n",
++			   init->addr, init->count, init->data, init->mask);
+ 		while (addr < next) {
+ 			nvkm_trace(&therm->subdev, "\t0x%06x = 0x%08x\n",
+ 				   addr, init->data);
+-			nvkm_wr32(device, addr, init->data);
++			if (init->mask)
++				nvkm_mask(device, addr, init->mask, init->data);
++			else
++				nvkm_wr32(device, addr, init->data);
+ 			addr += 8;
+ 		}
+ 	}
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c b/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c
+index 45e295c27..735a8db57 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c
+@@ -80,6 +80,7 @@ const struct gk104_clkgate_engine_info gk104_clkgate_engine_info[] = {
+ 	{ NVKM_ENGINE_CE,     0, 0x10 },
+ 	{ NVKM_ENGINE_CE,     1, 0x14 },
+ 	{ NVKM_ENGINE_MSENC,  0, 0x18 },
++	{ NVKM_ENGINE_NVENC,  0, 0x18 },
+ 	{ NVKM_ENGINE_CE,     2, 0x1c },
+ 	{ NVKM_SUBDEV_NR },
+ };
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/top/gk104.c b/drivers/gpu/drm/nouveau/nvkm/subdev/top/gk104.c
+index da55dac8c..e1fc6edf2 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/top/gk104.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/top/gk104.c
+@@ -82,7 +82,13 @@ gk104_top_parse(struct nvkm_top *top)
+ 		case 0x00000008: O_(NVKM_ENGINE_MSPDEC,    0); break;
+ 		case 0x00000009: O_(NVKM_ENGINE_MSPPP ,    0); break;
+ 		case 0x0000000a: O_(NVKM_ENGINE_MSVLD ,    0); break;
+-		case 0x0000000b: O_(NVKM_ENGINE_MSENC ,    0); break;
++		case 0x0000000b:
++			/* GK104 exposes the NVENC block as MSENC in the TOP table. */
++			if (device->chipset == 0xe4)
++				O_(NVKM_ENGINE_NVENC, 0);
++			else
++				O_(NVKM_ENGINE_MSENC, 0);
++			break;
+ 		case 0x0000000c: O_(NVKM_ENGINE_VIC   ,    0); break;
+ 		case 0x0000000d: O_(NVKM_ENGINE_SEC2  ,    0); break;
+ 		case 0x0000000e: I_(NVKM_ENGINE_NVENC , inst); break;
