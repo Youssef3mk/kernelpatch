@@ -1,7 +1,8 @@
 # Nouveau Kernel Patches
 
 A collection of custom patches for the Nouveau NVIDIA open-source driver, adding and improving GPU functionality.
-
+## gpu traces : 
+ [here](https://github.com/Twilight0/nouveau-dkms/discussions/51#discussion-11406458) 
 ## 1. Firmware
 
 Place the GK104 firmware files in:
