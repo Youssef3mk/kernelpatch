@@ -15,8 +15,15 @@ Place the GK104 firmware files in:
 
 Includes firmware required for video encoding support.
 
-[Download GK104 Firmware](https://drive.google.com/file/d/1UH4IzzFsqT2GBo8LitySuaU2qqRyklZF/view?usp=sharing)
 
+[Download GK104 Firmware](https://drive.google.com/file/d/1UH4IzzFsqT2GBo8LitySuaU2qqRyklZF/view?usp=sharing)
+-then 
+```bash
+sudo tee /etc/dracut.conf.d/nouveau-firmware.conf >/dev/null <<'EOF'
+install_items+=" /lib/firmware/nouveau/nve4_fuc1c2 /lib/firmware/nouveau/nve4_fuc409c /lib/firmware/nouveau/nve4_fuc409d /lib/firmware/nouveau/nve4_fuc41ac /lib/firmware/nouveau/nve4_fuc41ad /lib/firmware/nouveau/nve4_fuc084 /lib/firmware/nouveau/nve4_fuc085 /lib/firmware/nouveau/nve4_fuc086 /lib/firmware/nouveau/nve0_bsp /lib/firmware/nouveau/nve0_vp /lib/firmware/nouveau/nvc0_ppp "
+EOF
+sudo dracut --force --kver "$(uname -r)"
+```
 ## 2. GK104 Configuration
 
 Enable the following Nouveau options:
