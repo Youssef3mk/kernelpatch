@@ -1,0 +1,325 @@
+diff --git a/drivers/gpu/drm/nouveau/include/nvkm/subdev/therm.h b/drivers/gpu/drm/nouveau/include/nvkm/subdev/therm.h
+index bd04f49..d011777 100644
+--- a/drivers/gpu/drm/nouveau/include/nvkm/subdev/therm.h
++++ b/drivers/gpu/drm/nouveau/include/nvkm/subdev/therm.h
+@@ -50,6 +50,7 @@ struct nvkm_therm_clkgate_init {
+ 	u32 addr;
+ 	u8  count;
+ 	u32 data;
++	u32 mask; /* Zero means a full write. */
+ };
+ 
+ struct nvkm_therm_clkgate_pack {
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c b/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c
+index 912eb6c..2416f7b 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c
+@@ -31,11 +31,14 @@
+ #include <core/gpuobj.h>
+ #include <subdev/mc.h>
+ #include <subdev/mmu.h>
++#include <subdev/therm.h>
+ #include <subdev/top.h>
+ 
+ #include <nvif/class.h>
+ #include <nvif/if900d.h>
+ 
++static bool gk104_fifo_clkgate_supported(struct nvkm_device *);
++
+ void
+ gk104_chan_stop(struct nvkm_chan *chan)
+ {
+@@ -395,6 +398,11 @@ gk104_runq_init(struct nvkm_runq *runq)
+ 
+ 	gf100_runq_init(runq);
+ 
++	/* PSUBIFIFO clock-gating configuration, as programmed by RM. */
++	if (device->therm && device->therm->clkgating_enabled &&
++	    gk104_fifo_clkgate_supported(device))
++		nvkm_wr32(device, 0x040130 + (runq->id * 0x2000), 0x0000c242);
++
+ 	nvkm_wr32(device, 0x040148 + (runq->id * 0x2000), 0xffffffff); /* HCE.INTR */
+ 	nvkm_wr32(device, 0x04014c + (runq->id * 0x2000), 0xffffffff); /* HCE.INTREN */
+ }
+@@ -753,6 +761,26 @@ gk104_fifo_init_pbdmas(struct nvkm_fifo *fifo, u32 mask)
+ 	nvkm_mask(device, 0x002a04, 0xbfffffff, 0xbfffffff);
+ }
+ 
++static const struct nvkm_therm_clkgate_init
++gk104_fifo_clkgate_blcg_init_main_0[] = {
++	{ 0x0026a0, 1, 0x0000c242 }, /* CHSW_BLKCG */
++	{ 0x0026a4, 1, 0x0000c242 }, /* RLP_BLKCG */
++	{}
++};
++
++static const struct nvkm_therm_clkgate_pack
++gk104_fifo_clkgate_pack[] = {
++	{ gk104_fifo_clkgate_blcg_init_main_0 },
++	{}
++};
++
++/* GK110 shares this FIFO code but has not been validated with these values. */
++static bool
++gk104_fifo_clkgate_supported(struct nvkm_device *device)
++{
++	return device->chipset >= 0x0e0 && device->chipset < 0x0f0;
++}
++
+ void
+ gk104_fifo_init(struct nvkm_fifo *fifo)
+ {
+@@ -763,6 +791,9 @@ gk104_fifo_init(struct nvkm_fifo *fifo)
+ 
+ 	nvkm_wr32(device, 0x002100, 0xffffffff);
+ 	nvkm_wr32(device, 0x002140, 0x7fffffff);
++
++	if (gk104_fifo_clkgate_supported(device))
++		nvkm_therm_clkgate_init(device->therm, gk104_fifo_clkgate_pack);
+ }
+ 
+ int
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/gr/gk104.c b/drivers/gpu/drm/nouveau/nvkm/engine/gr/gk104.c
+index e53ade2..ce84425 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/gr/gk104.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/gr/gk104.c
+@@ -353,6 +353,115 @@ gk104_clkgate_blcg_init_pxbar_0[] = {
+ 	{}
+ };
+ 
++static const struct nvkm_therm_clkgate_init
++gk104_clkgate_slcg_init_aux_0[] = {
++	{ 0x4041f8, 1, 0x10a40000 },
++	{ 0x4041fc, 1, 0xff053977 },
++	{ 0x409898, 1, 0x10140000 },
++	{ 0x40989c, 1, 0xff00000a },
++	{ 0x4078c8, 1, 0x10a40000 },
++	{ 0x4078cc, 1, 0xff053977 },
++	{ 0x406008, 1, 0x10a48800 },
++	{ 0x40600c, 1, 0xff053977 },
++	{ 0x405868, 1, 0x10a40000 },
++	{ 0x40586c, 1, 0xff053977 },
++	{ 0x405914, 1, 0x10a40000 },
++	{ 0x405924, 1, 0xff053977 },
++	{ 0x408048, 1, 0x10a48800 },
++	{ 0x40804c, 1, 0xff053977 },
++	{ 0x407008, 1, 0x10140000 },
++	{ 0x40700c, 1, 0xff00000a },
++	{ 0x405bf8, 1, 0x10a40000 },
++	{ 0x405bfc, 1, 0xff053977 },
++	{ 0x41a898, 1, 0x10140000 },
++	{ 0x41a89c, 1, 0xff00000a },
++	{ 0x418510, 1, 0x10a40000 },
++	{ 0x418514, 1, 0xff053977 },
++	{ 0x418610, 1, 0x10a40000 },
++	{ 0x418614, 1, 0xff053977 },
++	{ 0x418690, 1, 0x10a40000 },
++	{ 0x418694, 1, 0xff053977 },
++	{ 0x418720, 1, 0x10a40000 },
++	{ 0x418724, 1, 0xff053977 },
++	{ 0x418840, 1, 0x10a4a000 },
++	{ 0x418844, 1, 0xff053977 },
++	{ 0x418bc4, 1, 0x10a40000 },
++	{ 0x418bc8, 1, 0xff053977 },
++	{ 0x418978, 1, 0x10a49800 },
++	{ 0x41897c, 1, 0xff053977 },
++	{ 0x418c78, 1, 0x10a48800 },
++	{ 0x418c7c, 1, 0xff053977 },
++	{ 0x418cf8, 1, 0x10a40000 },
++	{ 0x418cfc, 1, 0xff053977 },
++	{ 0x418d78, 1, 0x10a40000 },
++	{ 0x418d7c, 1, 0xff053977 },
++	{ 0x418f14, 1, 0x10a40000 },
++	{ 0x418f18, 1, 0xff053977 },
++	{ 0x418e14, 1, 0x10a40000 },
++	{ 0x418e18, 1, 0xff053977 },
++	{ 0x419030, 1, 0x10a4a800 },
++	{ 0x419050, 1, 0xff053977 },
++	{ 0x4188a0, 1, 0x10a09000 },
++	{ 0x4188bc, 1, 0xff053977 },
++	{ 0x419a88, 1, 0x10a40000 },
++	{ 0x419a8c, 1, 0xff053977 },
++	{ 0x419a90, 1, 0x10a40000 },
++	{ 0x419a94, 1, 0xff053977 },
++	{ 0x419a98, 1, 0x10a40000 },
++	{ 0x419a9c, 1, 0xff053977 },
++	{ 0x419aa0, 1, 0x10a40000 },
++	{ 0x419aa4, 1, 0xff053977 },
++	{ 0x419ad4, 1, 0x10a40000 },
++	{ 0x419ad8, 1, 0xff053977 },
++	{ 0x419870, 1, 0x10a4d000 },
++	{ 0x419874, 1, 0xff053977 },
++	{ 0x419ce4, 1, 0x10a40000 },
++	{ 0x419cf0, 1, 0xff053977 },
++	{ 0x419c78, 1, 0x10a40000 },
++	{ 0x419c7c, 1, 0xff053977 },
++	{ 0x419fa0, 1, 0x10a40000 },
++	{ 0x419fa4, 1, 0xff053977 },
++	{ 0x419fa8, 1, 0x10a40000 },
++	{ 0x419fac, 1, 0xff053977 },
++	{ 0x419fb0, 1, 0x10a40000 },
++	{ 0x419fb4, 1, 0xff053977 },
++	{ 0x419fb8, 1, 0x10a40000 },
++	{ 0x419fbc, 1, 0xff053977 },
++	{ 0x41be30, 1, 0x10a4b000 },
++	{ 0x41be34, 1, 0xff053977 },
++	{ 0x41bff0, 1, 0x10747c00 },
++	{ 0x41bff4, 1, 0xff00000a },
++	{ 0x41bed8, 1, 0x1024b000 },
++	{ 0x41bee0, 1, 0xff00000a },
++	{ 0x408820, 1, 0x10a40000 },
++	{ 0x408824, 1, 0xff053977 },
++	{ 0x408828, 1, 0x10a40000 },
++	{ 0x40882c, 1, 0xff053977 },
++	{ 0x408ac0, 1, 0x10a4e800 },
++	{ 0x408ac4, 1, 0xff053977 },
++	{ 0x408ac8, 1, 0x10a4e800 },
++	{ 0x408acc, 1, 0xff053977 },
++	{ 0x408ad0, 1, 0x10a4e800 },
++	{ 0x408ad4, 1, 0xff053977 },
++	{ 0x408ad8, 1, 0x10a4e800 },
++	{ 0x408adc, 1, 0xff053977 },
++	{ 0x408ae0, 1, 0x10a4e800 },
++	{ 0x408ae4, 1, 0xff053977 },
++	{ 0x408ae8, 1, 0x10a4e800 },
++	{ 0x408aec, 1, 0xff053977 },
++	{ 0x4089c0, 1, 0x10a4f000 },
++	{ 0x4089c4, 1, 0xff053977 },
++	{ 0x4089c8, 1, 0x10a4f000 },
++	{ 0x4089cc, 1, 0xff053977 },
++	{ 0x4089d0, 1, 0x10a4f000 },
++	{ 0x4089d4, 1, 0xff053977 },
++	{ 0x13c810, 1, 0x10a40000 },
++	{ 0x13c814, 1, 0xff053977 },
++	{ 0x13cbe8, 1, 0x10a40000 },
++	{ 0x13cbec, 1, 0xff053977 },
++	{}
++};
++
+ static const struct nvkm_therm_clkgate_pack
+ gk104_clkgate_pack[] = {
+ 	{ gk104_clkgate_blcg_init_main_0 },
+@@ -380,6 +489,7 @@ gk104_clkgate_pack[] = {
+ 	{ gk104_clkgate_blcg_init_rop_0 },
+ 	{ gk104_clkgate_blcg_init_rop_crop_0 },
+ 	{ gk104_clkgate_blcg_init_pxbar_0 },
++	{ gk104_clkgate_slcg_init_aux_0 },
+ 	{}
+ };
+ 
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/bus/gf100.c b/drivers/gpu/drm/nouveau/nvkm/subdev/bus/gf100.c
+index 8e1e0b0..233910f 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/bus/gf100.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/bus/gf100.c
+@@ -25,6 +25,7 @@
+ #include "priv.h"
+ 
+ #include <subdev/gsp.h>
++#include <subdev/therm.h>
+ 
+ static void
+ gf100_bus_intr(struct nvkm_bus *bus)
+@@ -60,8 +61,17 @@ static void
+ gf100_bus_init(struct nvkm_bus *bus)
+ {
+ 	struct nvkm_device *device = bus->subdev.device;
++
+ 	nvkm_wr32(device, 0x001100, 0xffffffff);
+ 	nvkm_wr32(device, 0x001140, 0x0000000e);
++
++	/* NV_PBUS_EXT_CG: two-cycle idle delay, PBUS idle clock gating
++	 * enabled. RM writes this during bus init in the GK104 captures;
++	 * keep it opt-in like the other BLCG/SLCG programming.
++	 */
++	if (device->chipset >= 0x0e0 && device->chipset < 0x0f0 &&
++	    device->therm && device->therm->clkgating_enabled)
++		nvkm_wr32(device, 0x001c00, 0x00000042);
+ }
+ 
+ static const struct nvkm_bus_func
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/pci/gk104.c b/drivers/gpu/drm/nouveau/nvkm/subdev/pci/gk104.c
+index ec6d0a7..717faf7 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/pci/gk104.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/pci/gk104.c
+@@ -23,6 +23,8 @@
+  */
+ #include "priv.h"
+ 
++#include <subdev/therm.h>
++
+ static int
+ gk104_pcie_version_supported(struct nvkm_pci *pci)
+ {
+@@ -202,11 +204,36 @@ gk104_pcie_set_link(struct nvkm_pci *pci, enum nvkm_pcie_speed speed, u8 width)
+ }
+ 
+ 
++static const struct nvkm_therm_clkgate_init
++gk104_pci_clkgate_blcg_init_aux_0[] = {
++	{ 0x0884e8, 1, 0x00000044 },
++	{ 0x08e000, 1, 0x00004142 },
++	{}
++};
++
++static const struct nvkm_therm_clkgate_pack
++gk104_pci_clkgate_pack[] = {
++	{ gk104_pci_clkgate_blcg_init_aux_0 },
++	{}
++};
++
++static void
++gk104_pci_init(struct nvkm_pci *pci)
++{
++	struct nvkm_device *device = pci->subdev.device;
++
++	g84_pci_init(pci);
++
++	/* GK104 BLCG registers programmed during RM PCI init. */
++	if (device->chipset >= 0x0e0 && device->chipset < 0x0f0)
++		nvkm_therm_clkgate_init(device->therm, gk104_pci_clkgate_pack);
++}
++
+ static const struct nvkm_pci_func
+ gk104_pci_func = {
+ 	.cfg = { .addr = 0x088000, .size = 0x1000 },
+ 
+-	.init = g84_pci_init,
++	.init = gk104_pci_init,
+ 	.msi_rearm = nv40_pci_msi_rearm,
+ 
+ 	.pcie.init = gk104_pcie_init,
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gf100.c b/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gf100.c
+index 5ae6913..d2d79b9 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gf100.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gf100.c
+@@ -41,12 +41,16 @@ gf100_clkgate_init(struct nvkm_therm *therm,
+ 		next = init->addr + init->count * 8;
+ 		addr = init->addr;
+ 
+-		nvkm_trace(&therm->subdev, "{ 0x%06x, %d, 0x%08x }\n",
+-			   init->addr, init->count, init->data);
++		nvkm_trace(&therm->subdev,
++			   "{ 0x%06x, %d, 0x%08x, 0x%08x }\n",
++			   init->addr, init->count, init->data, init->mask);
+ 		while (addr < next) {
+ 			nvkm_trace(&therm->subdev, "\t0x%06x = 0x%08x\n",
+ 				   addr, init->data);
+-			nvkm_wr32(device, addr, init->data);
++			if (init->mask)
++				nvkm_mask(device, addr, init->mask, init->data);
++			else
++				nvkm_wr32(device, addr, init->data);
+ 			addr += 8;
+ 		}
+ 	}
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c b/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c
+index b816fd3..7bc8ccc 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c
+@@ -80,6 +80,7 @@ const struct gk104_clkgate_engine_info gk104_clkgate_engine_info[] = {
+ 	{ NVKM_ENGINE_CE,     0, 0x10 },
+ 	{ NVKM_ENGINE_CE,     1, 0x14 },
+ 	{ NVKM_ENGINE_MSENC,  0, 0x18 },
++	{ NVKM_ENGINE_NVENC,  0, 0x18 },
+ 	{ NVKM_ENGINE_CE,     2, 0x1c },
+ 	{ NVKM_SUBDEV_NR },
+ };
