@@ -1,4 +1,4 @@
-# Nouveau Kernel Patches BETA Use at your own risk also this is full ai patches i am not have experience with kernel or mesa it is personal project  
+# Nouveau Kernel Patches BETA Use at your own risk also this is full ai patches i am not have experience with kernel or mesa it is personal project 
 
 A collection of custom patches for the Nouveau NVIDIA open-source driver, adding and improving GPU functionality.
 ## gpu traces : 
