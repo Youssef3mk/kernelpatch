@@ -28,6 +28,7 @@
 
 #include <core/option.h>
 #include <subdev/fuse.h>
+#include <subdev/therm.h>
 #include <subdev/timer.h>
 
 static void
@@ -58,30 +59,43 @@ gk104_pmu_pgob(struct nvkm_pmu *pmu, bool enable)
 {
 	struct nvkm_device *device = pmu->subdev.device;
 
+	/* ELPG remains opt-in with the other BLCG/SLCG programming. */
+	if (!device->therm || !device->therm->clkgating_enabled)
+		return;
+
 	if (!(nvkm_fuse_read(device->fuse, 0x31c) & 0x00000001))
 		return;
 
+	/* 390.157 traces clear PGRAPH in PMC.ENABLE and set bit27 before the
+	 * 0x10a78c handshake, without the 50ms delays or the PGRAPH restore
+	 * that RM does not perform here.
+	 */
 	nvkm_mask(device, 0x000200, 0x00001000, 0x00000000);
 	nvkm_rd32(device, 0x000200);
 	nvkm_mask(device, 0x000200, 0x08000000, 0x08000000);
-	msleep(50);
 
 	nvkm_mask(device, 0x10a78c, 0x00000002, 0x00000002);
 	nvkm_mask(device, 0x10a78c, 0x00000001, 0x00000001);
 	nvkm_mask(device, 0x10a78c, 0x00000001, 0x00000000);
 
+	/* Matches _nv023656rm (disable: clear bit31, set bit30) and
+	 * _nv023665rm (enable: set bits31+30), preserving lower PTHERM bits.
+	 */
 	nvkm_mask(device, 0x020004, 0xc0000000, enable ? 0xc0000000 : 0x40000000);
-	msleep(50);
+
+	/* _nv023754rm queries the PTHERM transition through _nv023717rm's
+	 * PMC.ENABLE bit27 read before the second 0x10a78c handshake.
+	 */
+	nvkm_rd32(device, 0x000200);
 
 	nvkm_mask(device, 0x10a78c, 0x00000002, 0x00000000);
 	nvkm_mask(device, 0x10a78c, 0x00000001, 0x00000001);
 	nvkm_mask(device, 0x10a78c, 0x00000001, 0x00000000);
 
 	nvkm_mask(device, 0x000200, 0x08000000, 0x00000000);
-	nvkm_mask(device, 0x000200, 0x00001000, 0x00001000);
-	nvkm_rd32(device, 0x000200);
 
-	if (nvkm_boolopt(device->cfgopt, "War00C800_0", true)) {
+	/* Traces run the War00C800 workaround only on the disable transition. */
+	if (!enable && nvkm_boolopt(device->cfgopt, "War00C800_0", true)) {
 		switch (device->chipset) {
 		case 0xe4:
 			magic(device, 0x04000000);

@@ -26,6 +26,7 @@
 #include "ctxgf100.h"
 
 #include <nvif/class.h>
+#include <subdev/pmu.h>
 
 /*******************************************************************************
  * PGRAPH register lists
@@ -563,11 +564,30 @@ gk104_gr_gpccs_ucode = {
 	.data.size = sizeof(gk104_grgpc_data),
 };
 
+static int
+gk104_gr_init(struct gf100_gr *gr)
+{
+	struct nvkm_device *device = gr->base.engine.subdev.device;
+	int ret;
+
+	ret = gf100_gr_init(gr);
+	if (ret)
+		return ret;
+
+	/* 390.157 enables ELPG (PTHERM bit31) only after GR/FECS init has
+	 * completed; the matching disable happens at the start of init via
+	 * gf100_gr_init_(). gk104_pmu_pgob() is opt-in through
+	 * NvPmEnableGating and does nothing when it is not set.
+	 */
+	nvkm_pmu_pgob(device->pmu, true);
+	return 0;
+}
+
 static const struct gf100_gr_func
 gk104_gr = {
 	.oneinit_tiles = gf100_gr_oneinit_tiles,
 	.oneinit_sm_id = gf100_gr_oneinit_sm_id,
-	.init = gf100_gr_init,
+	.init = gk104_gr_init,
 	.init_gpc_mmu = gf100_gr_init_gpc_mmu,
 	.init_vsc_stream_master = gk104_gr_init_vsc_stream_master,
 	.init_zcull = gf117_gr_init_zcull,

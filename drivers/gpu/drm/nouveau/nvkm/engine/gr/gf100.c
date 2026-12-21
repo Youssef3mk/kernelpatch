@@ -912,6 +912,13 @@ gf100_gr_fecs_elpg_bind(struct gf100_gr *gr)
 	/*XXX: We need to allocate + map the above into PMU's inst block,
 	 *     which which means we probably need a proper PMU before we
 	 *     even bother.
+	 *
+	 *     390.157 on GK104 discovers a reglist image size of 0x1200 and
+	 *     binds it via a PMU/GART mapping created by the proprietary PMU
+	 *     firmware: bind_instance receives a 0xb0xxxxxx GPU virtual
+	 *     address and the reglist virtual address is 0x80370. Both are
+	 *     only meaningful to that firmware, so this stays disabled until
+	 *     nouveau's PMU can provide equivalent mapping support.
 	 */
 
 	ret = gf100_gr_fecs_set_reglist_bind_instance(gr, 0);
