@@ -76,6 +76,18 @@ gk104_therm_clkgate_pack[] = {
 	{}
 };
 
+static bool
+gk104_clkgate_engine_present(struct nvkm_device *dev,
+			     const struct gk104_clkgate_engine_info *info)
+{
+	int type = info->type;
+
+	/* GK104 with NVENC support exposes NVENC where the table says MSENC. */
+	if (dev->chipset == 0xe4 && type == NVKM_ENGINE_MSENC)
+		type = NVKM_ENGINE_NVENC;
+	return nvkm_device_subdev(dev, type, info->inst) != NULL;
+}
+
 static void
 gk104_clkgate_clear_pack(struct nvkm_device *dev,
 			 const struct nvkm_therm_clkgate_pack *pack)
@@ -106,7 +118,7 @@ gk104_clkgate_enable(struct nvkm_therm *base)
 
 	/* Program ENG_MANT, ENG_FILTER */
 	for (i = 0; order[i].type != NVKM_SUBDEV_NR; i++) {
-		if (!nvkm_device_subdev(dev, order[i].type, order[i].inst))
+		if (!gk104_clkgate_engine_present(dev, &order[i]))
 			continue;
 
 		nvkm_mask(dev, 0x20200 + order[i].offset, 0xff00, 0x4500);
@@ -118,7 +130,7 @@ gk104_clkgate_enable(struct nvkm_therm *base)
 
 	/* Enable clockgating (ENG_CLK = RUN->AUTO) */
 	for (i = 0; order[i].type != NVKM_SUBDEV_NR; i++) {
-		if (!nvkm_device_subdev(dev, order[i].type, order[i].inst))
+		if (!gk104_clkgate_engine_present(dev, &order[i]))
 			continue;
 
 		nvkm_mask(dev, 0x20200 + order[i].offset, 0x00ff, 0x0045);
@@ -137,7 +149,7 @@ gk104_clkgate_fini(struct nvkm_therm *base, bool suspend)
 
 	/* ENG_CLK = AUTO->RUN, ENG_PWR = RUN->AUTO */
 	for (i = 0; order[i].type != NVKM_SUBDEV_NR; i++) {
-		if (!nvkm_device_subdev(dev, order[i].type, order[i].inst))
+		if (!gk104_clkgate_engine_present(dev, &order[i]))
 			continue;
 
 		nvkm_mask(dev, 0x20200 + order[i].offset, 0xff, 0x54);

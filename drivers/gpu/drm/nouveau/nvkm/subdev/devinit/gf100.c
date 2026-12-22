@@ -79,8 +79,12 @@ gf100_devinit_disable(struct nvkm_devinit *init)
 
 	if (r022500 & 0x00000004)
 		nvkm_subdev_disable(device, NVKM_ENGINE_MSVLD, 0);
-	if (r022500 & 0x00000008)
-		nvkm_subdev_disable(device, NVKM_ENGINE_MSENC, 0);
+	if (r022500 & 0x00000008) {
+		if (device->chipset == 0xe4)
+			nvkm_subdev_disable(device, NVKM_ENGINE_NVENC, 0);
+		else
+			nvkm_subdev_disable(device, NVKM_ENGINE_MSENC, 0);
+	}
 	if (r022500 & 0x00000100)
 		nvkm_subdev_disable(device, NVKM_ENGINE_CE, 0);
 	if (r022500 & 0x00000200)

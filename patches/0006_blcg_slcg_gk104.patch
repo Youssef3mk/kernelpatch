@@ -265,7 +265,7 @@ diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/fb/gk104.h b/drivers/gpu/drm/no
 diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c b/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c
 --- a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c
 +++ b/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c
-@@ -25,6 +25,72 @@
+@@ -25,6 +25,84 @@
  
  #include "priv.h"
  #include "gk104.h"
@@ -320,6 +320,18 @@ diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c b/drivers/gpu/drm
 +	{}
 +};
 +
++static bool
++gk104_clkgate_engine_present(struct nvkm_device *dev,
++			     const struct gk104_clkgate_engine_info *info)
++{
++	int type = info->type;
++
++	/* GK104 with NVENC support exposes NVENC where the table says MSENC. */
++	if (dev->chipset == 0xe4 && type == NVKM_ENGINE_MSENC)
++		type = NVKM_ENGINE_NVENC;
++	return nvkm_device_subdev(dev, type, info->inst) != NULL;
++}
++
 +static void
 +gk104_clkgate_clear_pack(struct nvkm_device *dev,
 +			 const struct nvkm_therm_clkgate_pack *pack)
@@ -338,7 +350,7 @@ diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c b/drivers/gpu/drm
  
  void
  gk104_clkgate_enable(struct nvkm_therm *base)
-@@ -34,6 +100,10 @@
+@@ -34,9 +112,13 @@
  	const struct gk104_clkgate_engine_info *order = therm->clkgate_order;
  	int i;
  
@@ -348,8 +360,18 @@ diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c b/drivers/gpu/drm
 +
  	/* Program ENG_MANT, ENG_FILTER */
  	for (i = 0; order[i].type != NVKM_SUBDEV_NR; i++) {
- 		if (!nvkm_device_subdev(dev, order[i].type, order[i].inst))
-@@ -53,6 +123,8 @@
+-		if (!nvkm_device_subdev(dev, order[i].type, order[i].inst))
++		if (!gk104_clkgate_engine_present(dev, &order[i]))
+ 			continue;
+ 
+ 		nvkm_mask(dev, 0x20200 + order[i].offset, 0xff00, 0x4500);
+@@ -48,11 +130,13 @@
+ 
+ 	/* Enable clockgating (ENG_CLK = RUN->AUTO) */
+ 	for (i = 0; order[i].type != NVKM_SUBDEV_NR; i++) {
+-		if (!nvkm_device_subdev(dev, order[i].type, order[i].inst))
++		if (!gk104_clkgate_engine_present(dev, &order[i]))
+ 			continue;
  
  		nvkm_mask(dev, 0x20200 + order[i].offset, 0x00ff, 0x0045);
  	}
@@ -358,7 +380,12 @@ diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c b/drivers/gpu/drm
  }
  
  void
-@@ -69,6 +141,18 @@
+@@ -65,10 +149,22 @@
+ 
+ 	/* ENG_CLK = AUTO->RUN, ENG_PWR = RUN->AUTO */
+ 	for (i = 0; order[i].type != NVKM_SUBDEV_NR; i++) {
+-		if (!nvkm_device_subdev(dev, order[i].type, order[i].inst))
++		if (!gk104_clkgate_engine_present(dev, &order[i]))
  			continue;
  
  		nvkm_mask(dev, 0x20200 + order[i].offset, 0xff, 0x54);

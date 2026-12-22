@@ -565,3 +565,21 @@ index da55dac..e1fc6ed 100644
  		case 0x0000000c: O_(NVKM_ENGINE_VIC   ,    0); break;
  		case 0x0000000d: O_(NVKM_ENGINE_SEC2  ,    0); break;
  		case 0x0000000e: I_(NVKM_ENGINE_NVENC , inst); break;
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/devinit/gf100.c b/drivers/gpu/drm/nouveau/nvkm/subdev/devinit/gf100.c
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/devinit/gf100.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/devinit/gf100.c
+@@ -79,8 +79,12 @@
+ 
+ 	if (r022500 & 0x00000004)
+ 		nvkm_subdev_disable(device, NVKM_ENGINE_MSVLD, 0);
+-	if (r022500 & 0x00000008)
+-		nvkm_subdev_disable(device, NVKM_ENGINE_MSENC, 0);
++	if (r022500 & 0x00000008) {
++		if (device->chipset == 0xe4)
++			nvkm_subdev_disable(device, NVKM_ENGINE_NVENC, 0);
++		else
++			nvkm_subdev_disable(device, NVKM_ENGINE_MSENC, 0);
++	}
+ 	if (r022500 & 0x00000100)
+ 		nvkm_subdev_disable(device, NVKM_ENGINE_CE, 0);
+ 	if (r022500 & 0x00000200)
