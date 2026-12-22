@@ -353,8 +353,13 @@ gk104_clkgate_blcg_init_pxbar_0[] = {
 	{}
 };
 
+/*
+ * SLCG tables from NV390 group 13 (DAT_00d0c9c0, _nv018993rm).
+ * Consecutive register pairs are listed as separate entries because
+ * gf100_clkgate_init() advances by 8 bytes per counted register.
+ */
 static const struct nvkm_therm_clkgate_init
-gk104_clkgate_slcg_init_aux_0[] = {
+gk104_clkgate_slcg_init_gr_0[] = {
 	{ 0x4041f8, 1, 0x10a40000 },
 	{ 0x4041fc, 1, 0xff053977 },
 	{ 0x409898, 1, 0x10140000 },
@@ -455,6 +460,11 @@ gk104_clkgate_slcg_init_aux_0[] = {
 	{ 0x4089cc, 1, 0xff053977 },
 	{ 0x4089d0, 1, 0x10a4f000 },
 	{ 0x4089d4, 1, 0xff053977 },
+	{}
+};
+
+static const struct nvkm_therm_clkgate_init
+gk104_clkgate_slcg_init_pxbar_0[] = {
 	{ 0x13c810, 1, 0x10a40000 },
 	{ 0x13c814, 1, 0xff053977 },
 	{ 0x13cbe8, 1, 0x10a40000 },
@@ -489,7 +499,38 @@ gk104_clkgate_pack[] = {
 	{ gk104_clkgate_blcg_init_rop_0 },
 	{ gk104_clkgate_blcg_init_rop_crop_0 },
 	{ gk104_clkgate_blcg_init_pxbar_0 },
-	{ gk104_clkgate_slcg_init_aux_0 },
+	{}
+};
+
+const struct nvkm_therm_clkgate_pack
+gk104_clkgate_pack_full[] = {
+	{ gk104_clkgate_blcg_init_main_0 },
+	{ gk104_clkgate_blcg_init_rstr2d_0 },
+	{ gk104_clkgate_blcg_init_unk_0 },
+	{ gk104_clkgate_blcg_init_gcc_0 },
+	{ gk104_clkgate_blcg_init_sked_0 },
+	{ gk104_clkgate_blcg_init_unk_1 },
+	{ gk104_clkgate_blcg_init_gpc_ctxctl_0 },
+	{ gk104_clkgate_blcg_init_gpc_unk_0 },
+	{ gk104_clkgate_blcg_init_gpc_esetup_0 },
+	{ gk104_clkgate_blcg_init_gpc_tpbus_0 },
+	{ gk104_clkgate_blcg_init_gpc_zcull_0 },
+	{ gk104_clkgate_blcg_init_gpc_tpconf_0 },
+	{ gk104_clkgate_blcg_init_gpc_unk_1 },
+	{ gk104_clkgate_blcg_init_gpc_gcc_0 },
+	{ gk104_clkgate_blcg_init_gpc_ffb_0 },
+	{ gk104_clkgate_blcg_init_gpc_tex_0 },
+	{ gk104_clkgate_blcg_init_gpc_poly_0 },
+	{ gk104_clkgate_blcg_init_gpc_l1c_0 },
+	{ gk104_clkgate_blcg_init_gpc_unk_2 },
+	{ gk104_clkgate_blcg_init_gpc_mp_0 },
+	{ gk104_clkgate_blcg_init_gpc_ppc_0 },
+	{ gk104_clkgate_blcg_init_rop_zrop_0 },
+	{ gk104_clkgate_blcg_init_rop_0 },
+	{ gk104_clkgate_blcg_init_rop_crop_0 },
+	{ gk104_clkgate_blcg_init_pxbar_0 },
+	{ gk104_clkgate_slcg_init_gr_0 },
+	{ gk104_clkgate_slcg_init_pxbar_0 },
 	{}
 };
 
@@ -602,6 +643,45 @@ gk104_gr = {
 	}
 };
 
+static const struct gf100_gr_func
+gk104_gr_full = {
+	.oneinit_tiles = gf100_gr_oneinit_tiles,
+	.oneinit_sm_id = gf100_gr_oneinit_sm_id,
+	.init = gf100_gr_init,
+	.init_gpc_mmu = gf100_gr_init_gpc_mmu,
+	.init_vsc_stream_master = gk104_gr_init_vsc_stream_master,
+	.init_zcull = gf117_gr_init_zcull,
+	.init_num_active_ltcs = gf100_gr_init_num_active_ltcs,
+	.init_rop_active_fbps = gk104_gr_init_rop_active_fbps,
+	.init_fecs_exceptions = gk104_gr_init_fecs_exceptions,
+	.init_sked_hww_esr = gk104_gr_init_sked_hww_esr,
+	.init_419cc0 = gf100_gr_init_419cc0,
+	.init_419eb4 = gf100_gr_init_419eb4,
+	.init_ppc_exceptions = gk104_gr_init_ppc_exceptions,
+	.init_tex_hww_esr = gf100_gr_init_tex_hww_esr,
+	.init_shader_exceptions = gf100_gr_init_shader_exceptions,
+	.init_rop_exceptions = gf100_gr_init_rop_exceptions,
+	.init_exception2 = gf100_gr_init_exception2,
+	.init_400054 = gf100_gr_init_400054,
+	.trap_mp = gf100_gr_trap_mp,
+	.mmio = gk104_gr_pack_mmio,
+	.fecs.ucode = &gk104_gr_fecs_ucode,
+	.fecs.reset = gf100_gr_fecs_reset,
+	.gpccs.ucode = &gk104_gr_gpccs_ucode,
+	.rops = gf100_gr_rops,
+	.ppc_nr = 1,
+	.grctx = &gk104_grctx,
+	.clkgate_pack = gk104_clkgate_pack_full,
+	.zbc = &gf100_gr_zbc,
+	.sclass = {
+		{ -1, -1, FERMI_TWOD_A },
+		{ -1, -1, KEPLER_INLINE_TO_MEMORY_A },
+		{ -1, -1, KEPLER_A, &gf100_fermi },
+		{ -1, -1, KEPLER_COMPUTE_A },
+		{}
+	}
+};
+
 static const struct gf100_gr_fwif
 gk104_gr_fwif[] = {
 	{ -1, gf100_gr_load, &gk104_gr },
@@ -609,8 +689,17 @@ gk104_gr_fwif[] = {
 	{}
 };
 
+static const struct gf100_gr_fwif
+gk104_gr_full_fwif[] = {
+	{ -1, gf100_gr_load, &gk104_gr_full },
+	{ -1, gf100_gr_nofw, &gk104_gr_full },
+	{}
+};
+
 int
 gk104_gr_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst, struct nvkm_gr **pgr)
 {
+	if (device->chipset == 0xe4)
+		return gf100_gr_new_(gk104_gr_full_fwif, device, type, inst, pgr);
 	return gf100_gr_new_(gk104_gr_fwif, device, type, inst, pgr);
 }

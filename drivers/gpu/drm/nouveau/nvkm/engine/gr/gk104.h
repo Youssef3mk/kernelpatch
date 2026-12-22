@@ -51,5 +51,6 @@ extern const struct nvkm_therm_clkgate_init gk104_clkgate_blcg_init_rop_zrop_0[]
 extern const struct nvkm_therm_clkgate_init gk104_clkgate_blcg_init_rop_0[];
 extern const struct nvkm_therm_clkgate_init gk104_clkgate_blcg_init_rop_crop_0[];
 extern const struct nvkm_therm_clkgate_init gk104_clkgate_blcg_init_pxbar_0[];
+extern const struct nvkm_therm_clkgate_pack gk104_clkgate_pack_full[];
 
 #endif

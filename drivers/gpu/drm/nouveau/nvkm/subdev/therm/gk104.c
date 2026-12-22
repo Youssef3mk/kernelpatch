@@ -25,6 +25,72 @@
 
 #include "priv.h"
 #include "gk104.h"
+#include "../fb/gk104.h"
+#include "../../engine/gr/gk104.h"
+
+/*
+ * NV390 BLCG group 10 (DAT_00d0bfa0, _nv018843rm, descriptors 0x000000 PMC,
+ * 0x001000 PBUS, 0x002000 PFIFO, 0x040000 PSPOON, 0x08b000 UNK08B000) tables
+ * for blocks not owned by GR or FB. Order follows the GK104 mmiotrace.
+ */
+static const struct nvkm_therm_clkgate_init
+gk104_therm_clkgate_blcg_init_pmc_0[] = {
+	{ 0x0884e8, 1, 0x00000044 },
+	{}
+};
+
+static const struct nvkm_therm_clkgate_init
+gk104_therm_clkgate_blcg_init_unk08b000_0[] = {
+	{ 0x08e000, 1, 0x00004142 },
+	{}
+};
+
+static const struct nvkm_therm_clkgate_init
+gk104_therm_clkgate_blcg_init_pbus_0[] = {
+	{ 0x001c00, 1, 0x00000042 },
+	{}
+};
+
+static const struct nvkm_therm_clkgate_init
+gk104_therm_clkgate_blcg_init_pfifo_0[] = {
+	{ 0x0026a0, 1, 0x0000c242 },
+	{ 0x0026a4, 1, 0x0000c242 },
+	{}
+};
+
+static const struct nvkm_therm_clkgate_init
+gk104_therm_clkgate_blcg_init_pspoon_0[] = {
+	{ 0x040130, 1, 0x0000c242 },
+	{ 0x042130, 1, 0x0000c242 },
+	{ 0x044130, 1, 0x0000c242 },
+	{}
+};
+
+static const struct nvkm_therm_clkgate_pack
+gk104_therm_clkgate_pack[] = {
+	{ gk104_therm_clkgate_blcg_init_pmc_0 },
+	{ gk104_therm_clkgate_blcg_init_unk08b000_0 },
+	{ gk104_therm_clkgate_blcg_init_pbus_0 },
+	{ gk104_therm_clkgate_blcg_init_pfifo_0 },
+	{ gk104_therm_clkgate_blcg_init_pspoon_0 },
+	{}
+};
+
+static void
+gk104_clkgate_clear_pack(struct nvkm_device *dev,
+			 const struct nvkm_therm_clkgate_pack *pack)
+{
+	const struct nvkm_therm_clkgate_init *init;
+	u32 addr, next;
+
+	for (; pack && pack->init; pack++) {
+		for (init = pack->init; init && init->count; init++) {
+			next = init->addr + init->count * 8;
+			for (addr = init->addr; addr < next; addr += 8)
+				nvkm_wr32(dev, addr, 0);
+		}
+	}
+}
 
 void
 gk104_clkgate_enable(struct nvkm_therm *base)
@@ -33,6 +99,10 @@ gk104_clkgate_enable(struct nvkm_therm *base)
 	struct nvkm_device *dev = therm->base.subdev.device;
 	const struct gk104_clkgate_engine_info *order = therm->clkgate_order;
 	int i;
+
+	/* Program remaining GK104 BLCG tables before enabling clockgating. */
+	if (dev->chipset == 0xe4)
+		nvkm_therm_clkgate_init(&therm->base, gk104_therm_clkgate_pack);
 
 	/* Program ENG_MANT, ENG_FILTER */
 	for (i = 0; order[i].type != NVKM_SUBDEV_NR; i++) {
@@ -53,6 +123,8 @@ gk104_clkgate_enable(struct nvkm_therm *base)
 
 		nvkm_mask(dev, 0x20200 + order[i].offset, 0x00ff, 0x0045);
 	}
+
+	therm->clkgate_active = true;
 }
 
 void
@@ -70,6 +142,18 @@ gk104_clkgate_fini(struct nvkm_therm *base, bool suspend)
 
 		nvkm_mask(dev, 0x20200 + order[i].offset, 0xff, 0x54);
 	}
+
+	/*
+	 * Clear programmed BLCG and SLCG register tables. BLCG clearing matches
+	 * NV390 _nv018797rm(); SLCG zero writes match the disabled path of
+	 * NV390 _nv019140rm().
+	 */
+	if (dev->chipset == 0xe4 && therm->clkgate_active) {
+		gk104_clkgate_clear_pack(dev, gk104_therm_clkgate_pack);
+		gk104_clkgate_clear_pack(dev, gk104_fb_clkgate_pack);
+		gk104_clkgate_clear_pack(dev, gk104_clkgate_pack_full);
+		therm->clkgate_active = false;
+	}
 }
 
 const struct gk104_clkgate_engine_info gk104_clkgate_engine_info[] = {
@@ -80,7 +164,6 @@ const struct gk104_clkgate_engine_info gk104_clkgate_engine_info[] = {
 	{ NVKM_ENGINE_CE,     0, 0x10 },
 	{ NVKM_ENGINE_CE,     1, 0x14 },
 	{ NVKM_ENGINE_MSENC,  0, 0x18 },
-	{ NVKM_ENGINE_NVENC,  0, 0x18 },
 	{ NVKM_ENGINE_CE,     2, 0x1c },
 	{ NVKM_SUBDEV_NR },
 };

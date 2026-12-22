@@ -1,0 +1,176 @@
+diff --git a/drivers/gpu/drm/nouveau/include/nvkm/engine/mspdec.h b/drivers/gpu/drm/nouveau/include/nvkm/engine/mspdec.h
+index ac8f08c..7024ba6 100644
+--- a/drivers/gpu/drm/nouveau/include/nvkm/engine/mspdec.h
++++ b/drivers/gpu/drm/nouveau/include/nvkm/engine/mspdec.h
+@@ -6,4 +6,5 @@ int g98_mspdec_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct
+ int gt215_mspdec_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ int gf100_mspdec_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ int gk104_mspdec_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
++int nve4_mspdec_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ #endif
+diff --git a/drivers/gpu/drm/nouveau/include/nvkm/engine/msppp.h b/drivers/gpu/drm/nouveau/include/nvkm/engine/msppp.h
+index 81c2b6f..756c2c3 100644
+--- a/drivers/gpu/drm/nouveau/include/nvkm/engine/msppp.h
++++ b/drivers/gpu/drm/nouveau/include/nvkm/engine/msppp.h
+@@ -5,4 +5,5 @@
+ int g98_msppp_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ int gt215_msppp_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ int gf100_msppp_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
++int gk104_msppp_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ #endif
+diff --git a/drivers/gpu/drm/nouveau/include/nvkm/engine/msvld.h b/drivers/gpu/drm/nouveau/include/nvkm/engine/msvld.h
+index 2d5fa96..d2a6fd8 100644
+--- a/drivers/gpu/drm/nouveau/include/nvkm/engine/msvld.h
++++ b/drivers/gpu/drm/nouveau/include/nvkm/engine/msvld.h
+@@ -7,4 +7,5 @@ int gt215_msvld_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struc
+ int mcp89_msvld_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ int gf100_msvld_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ int gk104_msvld_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
++int nve4_msvld_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_engine **);
+ #endif
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c b/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
+index a2ed8c4..b6d89e5 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c
+@@ -1628,9 +1628,9 @@ nve4_chipset = {
+ 	.dma      = { 0x00000001, gf119_dma_new },
+ 	.fifo     = { 0x00000001, gk104_fifo_new },
+ 	.gr       = { 0x00000001, gk104_gr_new },
+-	.mspdec   = { 0x00000001, gk104_mspdec_new },
+-	.msppp    = { 0x00000001, gf100_msppp_new },
+-	.msvld    = { 0x00000001, gk104_msvld_new },
++	.mspdec   = { 0x00000001, nve4_mspdec_new },
++	.msppp    = { 0x00000001, gk104_msppp_new },
++	.msvld    = { 0x00000001, nve4_msvld_new },
+ 	.sw       = { 0x00000001, gf100_sw_new },
+ };
+ 
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/mspdec/gk104.c b/drivers/gpu/drm/nouveau/nvkm/engine/mspdec/gk104.c
+index a08991d..6b65439 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/mspdec/gk104.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/mspdec/gk104.c
+@@ -25,6 +25,14 @@
+ 
+ #include <nvif/class.h>
+ 
++static void
++nve4_mspdec_init(struct nvkm_falcon *mspdec)
++{
++	struct nvkm_device *device = mspdec->engine.subdev.device;
++	nvkm_wr32(device, 0x085010, 0x0000ffd2);
++	nvkm_wr32(device, 0x08501c, 0x0000fff2);
++}
++
+ static const struct nvkm_falcon_func
+ gk104_mspdec = {
+ 	.init = gf100_mspdec_init,
+@@ -32,6 +40,12 @@ gk104_mspdec = {
+ 		{ -1, -1, GK104_MSPDEC },
+ 		{}
+ 	}
++}, nve4_mspdec = {
++	.init = nve4_mspdec_init,
++	.sclass = {
++		{ -1, -1, GK104_MSPDEC },
++		{}
++	}
+ };
+ 
+ int
+@@ -40,3 +54,10 @@ gk104_mspdec_new(struct nvkm_device *device, enum nvkm_subdev_type type, int ins
+ {
+ 	return nvkm_mspdec_new_(&gk104_mspdec, device, type, inst, pengine);
+ }
++
++int
++nve4_mspdec_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst,
++		struct nvkm_engine **pengine)
++{
++	return nvkm_mspdec_new_(&nve4_mspdec, device, type, inst, pengine);
++}
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/msppp/Kbuild b/drivers/gpu/drm/nouveau/nvkm/engine/msppp/Kbuild
+index 788ce72..445af2d 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/msppp/Kbuild
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/msppp/Kbuild
+@@ -3,3 +3,4 @@ nvkm-y += nvkm/engine/msppp/base.o
+ nvkm-y += nvkm/engine/msppp/g98.o
+ nvkm-y += nvkm/engine/msppp/gt215.o
+ nvkm-y += nvkm/engine/msppp/gf100.o
++nvkm-y += nvkm/engine/msppp/gk104.o
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/msppp/gk104.c b/drivers/gpu/drm/nouveau/nvkm/engine/msppp/gk104.c
+new file mode 100644
+index 0000000..1acb908
+--- /dev/null
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/msppp/gk104.c
+@@ -0,0 +1,28 @@
++/* SPDX-License-Identifier: MIT */
++#include "priv.h"
++
++#include <nvif/class.h>
++
++static void
++gk104_msppp_init(struct nvkm_falcon *msppp)
++{
++	struct nvkm_device *device = msppp->engine.subdev.device;
++	nvkm_wr32(device, 0x086010, 0x0000ffd2);
++	nvkm_wr32(device, 0x08601c, 0x0000fff2);
++}
++
++static const struct nvkm_falcon_func
++gk104_msppp = {
++	.init = gk104_msppp_init,
++	.sclass = {
++		{ -1, -1, GF100_MSPPP },
++		{}
++	}
++};
++
++int
++gk104_msppp_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst,
++		struct nvkm_engine **pengine)
++{
++	return nvkm_msppp_new_(&gk104_msppp, device, type, inst, pengine);
++}
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/msvld/gk104.c b/drivers/gpu/drm/nouveau/nvkm/engine/msvld/gk104.c
+index b28be28..7267d4f 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/msvld/gk104.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/msvld/gk104.c
+@@ -25,6 +25,14 @@
+ 
+ #include <nvif/class.h>
+ 
++static void
++nve4_msvld_init(struct nvkm_falcon *msvld)
++{
++	struct nvkm_device *device = msvld->engine.subdev.device;
++	nvkm_wr32(device, 0x084010, 0x0000ffd2);
++	nvkm_wr32(device, 0x08401c, 0x0000fff2);
++}
++
+ static const struct nvkm_falcon_func
+ gk104_msvld = {
+ 	.init = gf100_msvld_init,
+@@ -32,6 +40,12 @@ gk104_msvld = {
+ 		{ -1, -1, GK104_MSVLD },
+ 		{}
+ 	}
++}, nve4_msvld = {
++	.init = nve4_msvld_init,
++	.sclass = {
++		{ -1, -1, GK104_MSVLD },
++		{}
++	}
+ };
+ 
+ int
+@@ -40,3 +54,10 @@ gk104_msvld_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst
+ {
+ 	return nvkm_msvld_new_(&gk104_msvld, device, type, inst, pengine);
+ }
++
++int
++nve4_msvld_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst,
++	       struct nvkm_engine **pengine)
++{
++	return nvkm_msvld_new_(&nve4_msvld, device, type, inst, pengine);
++}

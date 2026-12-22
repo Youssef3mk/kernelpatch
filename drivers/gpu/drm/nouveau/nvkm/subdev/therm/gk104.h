@@ -41,6 +41,7 @@ struct gk104_therm {
 
 	const struct gk104_clkgate_engine_info *clkgate_order;
 	const struct gf100_idle_filter *idle_filter;
+	bool clkgate_active;
 };
 
 extern const struct gk104_clkgate_engine_info gk104_clkgate_engine_info[];
