@@ -24,8 +24,7 @@
 #define HW_TICKS_PER_US 324
 
 #define NVKM_FALCON_UNSHIFTED_IO
-/* Keep HW clamp/power-off, 0x200 toggle, and auto HW PG disabled until H9 proven */
-/* #define PG_HW_POWER_PROVEN */
+#define PG_SUPPORTED
 
 #include "macros.fuc"
 
