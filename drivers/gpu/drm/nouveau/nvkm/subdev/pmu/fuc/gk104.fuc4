@@ -24,7 +24,6 @@
 #define HW_TICKS_PER_US 324
 
 #define NVKM_FALCON_UNSHIFTED_IO
-#define PG_SUPPORTED
 
 #include "macros.fuc"
 

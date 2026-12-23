@@ -204,9 +204,7 @@ gk104_clkgate_fini(struct nvkm_therm *base, bool suspend)
 	if (dev->chipset == 0xe4 && therm->clkgate_active) {
 		gk104_clkgate_clear_pack(dev, gk104_therm_clkgate_pack);
 		gk104_clkgate_clear_pack(dev, gk104_fb_clkgate_pack);
-		if (nvkm_device_subdev(dev, NVKM_ENGINE_GR, 0) &&
-		    (nvkm_rd32(dev, 0x000200) & 0x00001000))
-			gk104_clkgate_clear_pack(dev, gk104_clkgate_pack_full);
+		gk104_clkgate_clear_pack(dev, gk104_clkgate_pack_full);
 		therm->clkgate_active = false;
 	}
 }

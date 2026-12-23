@@ -455,7 +455,7 @@ nouveau_debugfs_elpg_get(struct seq_file *m, void *data)
 		seq_printf(m, "pg_idlefilth0: 0x%08x\n", nvkm_rd32(device, 0x10a6c0));
 		seq_printf(m, "pg_ppuidlefilth0: 0x%08x\n", nvkm_rd32(device, 0x10a6e8));
 		seq_printf(m, "pg_idle_cnt0: 0x%08x\n", nvkm_rd32(device, 0x10a710));
-		seq_printf(m, "counter6_gr_ce: 0x%08x\n", nvkm_rd32(device, 0x10a568));
+		seq_printf(m, "counter3_gr_ce: 0x%08x\n", nvkm_rd32(device, 0x10a538));
 		seq_printf(m, "counter7_total: 0x%08x\n", nvkm_rd32(device, 0x10a578));
 	}
 

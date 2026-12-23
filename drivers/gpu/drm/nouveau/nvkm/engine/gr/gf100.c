@@ -440,9 +440,7 @@ gf100_gr_chan_new(struct nvkm_gr *base, struct nvkm_chan *fifoch,
 	/* Generate golden context image. */
 	mutex_lock(&gr->fecs.mutex);
 	if (gr->data == NULL) {
-		nvkm_pmu_elpg_disallow(device->pmu);
 		ret = gf100_grctx_generate(gr, chan, fifoch->inst);
-		nvkm_pmu_elpg_allow(device->pmu);
 		if (ret) {
 			nvkm_error(&base->engine.subdev, "failed to construct context\n");
 			mutex_unlock(&gr->fecs.mutex);
@@ -916,30 +914,30 @@ gf100_gr_fecs_elpg_bind(struct gf100_gr *gr)
 		ret = nvkm_memory_new(device, NVKM_MEM_TARGET_INST, 0x1000,
 				      0, true, &gr->elpg_inst);
 		if (ret)
-			goto err_alloc;
+			return ret;
 
 		ret = nvkm_vmm_new(device, 0, 0, NULL, 0, NULL, "elpg",
 				   &gr->elpg_vmm);
 		if (ret)
-			goto err_alloc;
+			return ret;
 
 		ret = nvkm_vmm_join(gr->elpg_vmm, gr->elpg_inst);
 		if (ret)
-			goto err_alloc;
+			return ret;
 
 		ret = nvkm_memory_new(device, NVKM_MEM_TARGET_INST, size,
 				      0x100, true, &gr->elpg_buf);
 		if (ret)
-			goto err_alloc;
+			return ret;
 
 		ret = nvkm_vmm_get(gr->elpg_vmm, 12, size, &gr->elpg_vma);
 		if (ret)
-			goto err_alloc;
+			return ret;
 
 		ret = nvkm_memory_map(gr->elpg_buf, 0, gr->elpg_vmm,
 				      gr->elpg_vma, NULL, 0);
 		if (ret)
-			goto err_alloc;
+			return ret;
 	}
 
 	ret = gf100_gr_fecs_set_reglist_bind_instance(gr,
@@ -950,15 +948,6 @@ gf100_gr_fecs_elpg_bind(struct gf100_gr *gr)
 	ret = gf100_gr_fecs_set_reglist_virtual_address(gr, gr->elpg_vma->addr);
 	if (!ret)
 		nvkm_pmu_elpg_set_bound(device->pmu, true);
-	return ret;
-
-err_alloc:
-	nvkm_vmm_put(gr->elpg_vmm, &gr->elpg_vma);
-	nvkm_memory_unref(&gr->elpg_buf);
-	if (gr->elpg_vmm && gr->elpg_inst)
-		nvkm_vmm_part(gr->elpg_vmm, gr->elpg_inst);
-	nvkm_vmm_unref(&gr->elpg_vmm);
-	nvkm_memory_unref(&gr->elpg_inst);
 	return ret;
 }
 

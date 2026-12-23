@@ -110,12 +110,6 @@ gk104_pmu_elpg_allow(struct nvkm_pmu *pmu)
 	u32 reply[2];
 	int ret;
 
-	if (!pmu->elpg.bound) {
-		if (pmu->elpg.refcnt > 0)
-			pmu->elpg.refcnt--;
-		return -ENODEV;
-	}
-
 	if (pmu->elpg.refcnt == 0)
 		return 0;
 
@@ -218,9 +212,9 @@ gk104_pmu_elpg_init(struct nvkm_pmu *pmu)
 	if (!pmu->elpg.enabled)
 		return;
 
-	/* Configure GR + CE idle counter (slot 6) and total cycle counter (slot 7) */
-	nvkm_wr32(device, 0x10a564, 0x00380001);
-	nvkm_wr32(device, 0x10a56c, 0x00000002);
+	/* Configure GR + CE idle counter (slot 3) and total cycle counter (slot 7) */
+	nvkm_wr32(device, 0x10a534, 0x00380001);
+	nvkm_wr32(device, 0x10a53c, 0x00000002);
 	nvkm_wr32(device, 0x10a57c, 0x00000003);
 
 	/* Program GK104 GR ELPG idle thresholds (70 ms idle, 1 s post-powerup) */
