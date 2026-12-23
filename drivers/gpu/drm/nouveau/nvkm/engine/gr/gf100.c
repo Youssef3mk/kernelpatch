@@ -948,8 +948,7 @@ gf100_gr_fecs_elpg_bind(struct gf100_gr *gr)
 		if (ret)
 			goto err_alloc;
 
-		ret = nvkm_vmm_get(gr->elpg_vmm, 12,
-				   nvkm_memory_size(gr->elpg_buf), &gr->elpg_vma);
+		ret = nvkm_vmm_get(gr->elpg_vmm, 12, size, &gr->elpg_vma);
 		if (ret)
 			goto err_alloc;
 
@@ -2162,11 +2161,11 @@ gf100_gr_init_(struct nvkm_gr *base)
 
 	ret = nvkm_falcon_get(&gr->gpccs.falcon, subdev);
 	if (ret)
-		goto err_fecs;
+		goto err_elpg;
 
 	ret = gr->func->init(gr);
 	if (ret)
-		goto err_gpccs;
+		goto err_elpg;
 
 	nvkm_inth_allow(&subdev->inth);
 	nvkm_pmu_elpg_allow(device->pmu);
@@ -2176,10 +2175,6 @@ gf100_gr_init_(struct nvkm_gr *base)
 	}
 	return 0;
 
-err_gpccs:
-	nvkm_falcon_put(&gr->gpccs.falcon, subdev);
-err_fecs:
-	nvkm_falcon_put(&gr->fecs.falcon, subdev);
 err_elpg:
 	nvkm_pmu_elpg_allow(device->pmu);
 	if (device->pmu && device->pmu->elpg.gr_fini) {
