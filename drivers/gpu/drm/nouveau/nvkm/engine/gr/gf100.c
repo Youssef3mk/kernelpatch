@@ -945,10 +945,7 @@ gf100_gr_fecs_elpg_bind(struct gf100_gr *gr)
 	if (ret)
 		return ret;
 
-	ret = gf100_gr_fecs_set_reglist_virtual_address(gr, gr->elpg_vma->addr);
-	if (!ret)
-		nvkm_pmu_elpg_set_bound(device->pmu, true);
-	return ret;
+	return gf100_gr_fecs_set_reglist_virtual_address(gr, gr->elpg_vma->addr);
 }
 
 static int
@@ -2130,27 +2127,19 @@ gf100_gr_init_(struct nvkm_gr *base)
 
 	ret = nvkm_falcon_get(&gr->fecs.falcon, subdev);
 	if (ret)
-		goto err_elpg;
+		return ret;
 
 	ret = nvkm_falcon_get(&gr->gpccs.falcon, subdev);
 	if (ret)
-		goto err_elpg;
+		return ret;
 
 	ret = gr->func->init(gr);
 	if (ret)
-		goto err_elpg;
+		return ret;
 
 	nvkm_inth_allow(&subdev->inth);
 	nvkm_pmu_elpg_allow(device->pmu);
-	if (device->pmu && device->pmu->elpg.gr_fini) {
-		device->pmu->elpg.gr_fini = false;
-		nvkm_pmu_elpg_allow(device->pmu);
-	}
 	return 0;
-
-err_elpg:
-	nvkm_pmu_elpg_allow(device->pmu);
-	return ret;
 }
 
 static int
@@ -2158,12 +2147,8 @@ gf100_gr_fini(struct nvkm_gr *base, bool suspend)
 {
 	struct gf100_gr *gr = gf100_gr(base);
 	struct nvkm_subdev *subdev = &gr->base.engine.subdev;
-	struct nvkm_device *device = subdev->device;
 
-	if (device->pmu && !device->pmu->elpg.gr_fini) {
-		device->pmu->elpg.gr_fini = true;
-		nvkm_pmu_elpg_disallow(device->pmu);
-	}
+	nvkm_pmu_elpg_disallow(subdev->device->pmu);
 	nvkm_inth_block(&subdev->inth);
 
 	nvkm_falcon_put(&gr->gpccs.falcon, subdev);

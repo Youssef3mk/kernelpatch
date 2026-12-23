@@ -21,10 +21,7 @@
  *
  * Authors: Ben Skeggs
  */
-#define gf119_pmu_code gk104_pmu_code
-#define gf119_pmu_data gk104_pmu_data
 #include "priv.h"
-#include "fuc/gf119.fuc4.h"
 #include "fuc/gk104.fuc4.h"
 
 #include <core/option.h>
@@ -110,12 +107,10 @@ gk104_pmu_elpg_allow(struct nvkm_pmu *pmu)
 	u32 reply[2];
 	int ret;
 
-	if (pmu->elpg.refcnt == 0)
-		return 0;
-
-	if (pmu->elpg.refcnt > 1) {
+	if (pmu->elpg.refcnt > 0) {
 		pmu->elpg.refcnt--;
-		return 0;
+		if (pmu->elpg.refcnt > 0)
+			return 0;
 	}
 
 	ret = nvkm_pmu_send(pmu, reply, PROC_PG, PG_MSG_ALLOW, PG_ENG_GR, 0);
@@ -123,8 +118,6 @@ gk104_pmu_elpg_allow(struct nvkm_pmu *pmu)
 		nvkm_error(&pmu->subdev, "ELPG allow failed: %d\n", ret);
 		return ret;
 	}
-
-	pmu->elpg.refcnt = 0;
 	return 0;
 }
 
@@ -257,8 +250,6 @@ gk104_pmu_fini(struct nvkm_pmu *pmu)
 	if (pmu->elpg.initialized) {
 		nvkm_pmu_send(pmu, reply, PROC_PG, PG_MSG_DISALLOW, PG_ENG_GR, 0);
 		pmu->elpg.initialized = false;
-		pmu->elpg.bound = false;
-		pmu->elpg.gr_fini = false;
 		pmu->elpg.refcnt = 0;
 	}
 	mutex_unlock(&pmu->elpg.mutex);
@@ -273,23 +264,6 @@ gk104_pmu = {
 	.code.size = sizeof(gk104_pmu_code),
 	.data.data = gk104_pmu_data,
 	.data.size = sizeof(gk104_pmu_data),
-	.enabled = gf100_pmu_enabled,
-	.reset = gf100_pmu_reset,
-	.init = gt215_pmu_init,
-	.fini = gt215_pmu_fini,
-	.intr = gt215_pmu_intr,
-	.send = gt215_pmu_send,
-	.recv = gt215_pmu_recv,
-	.pgob = gk104_pmu_pgob,
-};
-
-static const struct nvkm_pmu_func
-gk104_elpg_pmu = {
-	.flcn = &gt215_pmu_flcn,
-	.code.data = gk104_elpg_pmu_code,
-	.code.size = sizeof(gk104_elpg_pmu_code),
-	.data.data = gk104_elpg_pmu_data,
-	.data.size = sizeof(gk104_elpg_pmu_data),
 	.enabled = gf100_pmu_enabled,
 	.reset = gf100_pmu_reset,
 	.init = gk104_pmu_init,
@@ -311,19 +285,9 @@ gk104_pmu_fwif[] = {
 	{}
 };
 
-static const struct nvkm_pmu_fwif
-gk104_elpg_pmu_fwif[] = {
-	{ -1, gf100_pmu_nofw, &gk104_elpg_pmu },
-	{}
-};
-
 int
 gk104_pmu_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst,
 	      struct nvkm_pmu **ppmu)
 {
-	if (device->chipset == 0xe4 &&
-	    nvkm_boolopt(device->cfgopt, "NvPmElpg", false))
-		return nvkm_pmu_new_(gk104_elpg_pmu_fwif, device, type, inst, ppmu);
-
 	return nvkm_pmu_new_(gk104_pmu_fwif, device, type, inst, ppmu);
 }
