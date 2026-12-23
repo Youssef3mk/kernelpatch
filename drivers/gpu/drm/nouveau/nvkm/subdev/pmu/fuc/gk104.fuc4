@@ -27,7 +27,7 @@
 
 #include "macros.fuc"
 
-.section #gk104_pmu_data
+.section #gk104_elpg_pmu_data
 #define INCLUDE_PROC
 #include "kernel.fuc"
 #include "arith.fuc"
@@ -53,7 +53,7 @@
 #undef INCLUDE_DATA
 .align 256
 
-.section #gk104_pmu_code
+.section #gk104_elpg_pmu_code
 #define INCLUDE_CODE
 #include "kernel.fuc"
 #include "arith.fuc"

@@ -39,6 +39,8 @@ struct nvkm_pmu {
 		bool supported;
 		bool enabled;
 		bool initialized;
+		bool bound;
+		bool gr_fini;
 		int refcnt;
 	} elpg;
 };
@@ -51,6 +53,7 @@ int nvkm_pmu_elpg_disallow(struct nvkm_pmu *);
 int nvkm_pmu_elpg_stat(struct nvkm_pmu *, u32 *pmu_state, u32 *hw_stat);
 int nvkm_pmu_elpg_gate(struct nvkm_pmu *);
 int nvkm_pmu_elpg_ungate(struct nvkm_pmu *);
+void nvkm_pmu_elpg_set_bound(struct nvkm_pmu *, bool bound);
 bool nvkm_pmu_fan_controlled(struct nvkm_device *);
 
 int gt215_pmu_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_pmu **);

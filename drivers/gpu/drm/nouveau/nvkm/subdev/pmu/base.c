@@ -105,8 +105,12 @@ nvkm_pmu_elpg_gate(struct nvkm_pmu *pmu)
 		return -ENODEV;
 
 	mutex_lock(&pmu->elpg.mutex);
-	if (pmu->elpg.enabled && pmu->elpg.initialized)
-		ret = pmu->func->elpg_gate(pmu);
+	if (pmu->elpg.enabled && pmu->elpg.initialized) {
+		if (!pmu->elpg.bound)
+			ret = -ENODEV;
+		else
+			ret = pmu->func->elpg_gate(pmu);
+	}
 	mutex_unlock(&pmu->elpg.mutex);
 	return ret;
 }
@@ -124,6 +128,17 @@ nvkm_pmu_elpg_ungate(struct nvkm_pmu *pmu)
 		ret = pmu->func->elpg_ungate(pmu);
 	mutex_unlock(&pmu->elpg.mutex);
 	return ret;
+}
+
+void
+nvkm_pmu_elpg_set_bound(struct nvkm_pmu *pmu, bool bound)
+{
+	if (!pmu)
+		return;
+
+	mutex_lock(&pmu->elpg.mutex);
+	pmu->elpg.bound = bound;
+	mutex_unlock(&pmu->elpg.mutex);
 }
 
 static void
