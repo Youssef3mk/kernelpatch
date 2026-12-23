@@ -142,6 +142,12 @@ gk104_pmu_elpg_disallow(struct nvkm_pmu *pmu)
 				   ret);
 			return ret;
 		}
+		if ((int)reply[0]) {
+			nvkm_error(&pmu->subdev,
+				   "ELPG disallow ungate failed: %d\n",
+				   (int)reply[0]);
+			return -ETIMEDOUT;
+		}
 	}
 
 	pmu->elpg.refcnt++;

@@ -40,7 +40,7 @@ pg_gate_cnt:  .b32 0
 #ifdef INCLUDE_CODE
 #define NV_PPWR_PG_STAT(i) (4 * (i) + 0x0aa8)
 
-// Wait for ($r14 & $r13) == $r12 with timeout $r11 (ns)
+// Wait for ($r14 & $r13) == $r12 (or != $r12 in pg_wait_ne) with timeout $r11 (ns)
 // Returns $r10 = 0 on match, -1 on timeout
 pg_wait:
 	push $r14
@@ -50,14 +50,43 @@ pg_wait:
 	pop $r12
 	pop $r13
 	pop $r14
-	// Re-read and check condition without relying on stale flags/predicates
+	// Save $r13 (mask) because nv_rd32() overwrites $r13 with the read value
+	push $r13
 	nv_rd32($r10, $r14)
+	pop $r13
 	and $r10 $r13
 	cmp b32 $r10 $r12
 	bra e #pg_wait_ok
 		mov $r10 -1
 		ret
 	pg_wait_ok:
+	mov $r10 0
+	ret
+
+// Wait for ($r14 & $r13) != $r12 with timeout $r11 (ns)
+// Returns $r10 = 0 on match, -1 on timeout
+pg_wait_ne:
+	push $r9
+	push $r8
+	nv_iord($r8, NV_PPWR_TIMER_LOW)
+	pg_wait_ne_loop:
+		push $r13
+		nv_rd32($r10, $r14)
+		pop $r13
+		and $r10 $r13
+		cmp b32 $r10 $r12
+		bra ne #pg_wait_ne_ok
+		nv_iord($r9, NV_PPWR_TIMER_LOW)
+		sub b32 $r9 $r8
+		cmp b32 $r9 $r11
+		bra l #pg_wait_ne_loop
+	pop $r8
+	pop $r9
+	mov $r10 -1
+	ret
+	pg_wait_ne_ok:
+	pop $r8
+	pop $r9
 	mov $r10 0
 	ret
 
@@ -120,7 +149,7 @@ pg_gr_gate:
 	imm32($r13, 0x00ff0000)
 	mov b32 $r12 $r0
 	imm32($r11, 300000)
-	call(pg_wait)
+	call(pg_wait_ne)
 	cmp b32 $r10 0
 	bra ne #pg_gr_gate_err
 
@@ -133,7 +162,7 @@ pg_gr_gate:
 
 	imm32($r14, 0x100c80)
 	imm32($r13, 0x00008000)
-	mov b32 $r12 $r0
+	imm32($r12, 0x00008000)
 	imm32($r11, 300000)
 	call(pg_wait)
 	cmp b32 $r10 0
@@ -167,13 +196,13 @@ pg_gr_gate:
 	mov $r10 -1
 	ret
 
-// Ungate GR (PMC GR reset pulse -> enable RED_SWITCH -> 0x409b00 -> FECS restore 0x34)
+// Ungate GR (0x000200 bit 27 BLG pulse -> enable RED_SWITCH -> 0x409b00 -> FECS restore 0x34)
 pg_gr_ungate:
 	ld(b32, $r9, #pg_gated)
 	cmp b32 $r9 0
 	bra e #pg_gr_ungate_done
 
-	// 1. Pulse PMC_ENABLE bit 27 (GR reset)
+	// 1. Toggle 0x000200 bit 27 (BLG)
 	imm32($r14, 0x000200)
 	call(rd32)
 	imm32($r12, ~0x08000000)
@@ -259,10 +288,10 @@ pg_cmd_disallow:
 	push $r14
 	push $r13
 	call(pg_gr_ungate)
+	mov b32 $r12 $r10
 	pop $r13
 	pop $r14
 	st(b32, #pg_allowed, $r0)
-	mov b32 $r12 $r0
 	mov b32 $r11 $r0
 	call(send)
 	ret
