@@ -278,11 +278,13 @@ pg_hw_arm:
 		bra e #pg_hw_disarm_done
 		iowrs I[$r14] $r13
 		pg_hw_disarm_done:
-		st(b32, #pg_auto, $r0)
+		clear b32 $r9
+		st(b32, #pg_auto, $r9)
 		ret
 #else
 	// H9 blocking guard: keep automatic HW PG disabled until sequence is proven
-	st(b32, #pg_auto, $r0)
+	clear b32 $r9
+	st(b32, #pg_auto, $r9)
 	ret
 #endif
 
@@ -475,7 +477,8 @@ pg_gr_ungate:
 	// 7. Release PFIFO holdoff
 	call(pg_holdoff_release)
 
-	st(b32, #pg_gated, $r0)
+	clear b32 $r9
+	st(b32, #pg_gated, $r9)
 	pg_gr_ungate_done:
 	mov $r10 0
 	ret
@@ -565,9 +568,10 @@ pg_cmd_init:
 	call(pg_hw_arm)
 	mov $r1 1
 	st(b32, #pg_init_done, $r1)
-	st(b32, #pg_allowed, $r0)
-	st(b32, #pg_gated, $r0)
-	st(b32, #pg_gate_cnt, $r0)
+	clear b32 $r9
+	st(b32, #pg_allowed, $r9)
+	st(b32, #pg_gated, $r9)
+	st(b32, #pg_gate_cnt, $r9)
 	pop $r13
 	pop $r14
 	mov b32 $r12 $r0
@@ -584,7 +588,8 @@ pg_cmd_disallow:
 	mov b32 $r12 $r10
 	pop $r13
 	pop $r14
-	st(b32, #pg_allowed, $r0)
+	clear b32 $r9
+	st(b32, #pg_allowed, $r9)
 	mov b32 $r11 $r0
 	call(send)
 	ret
@@ -644,11 +649,12 @@ pg_cmd_ungate:
 // $r15 - current (pg)
 // $r0  - zero
 pg_init:
-	st(b32, #pg_init_done, $r0)
-	st(b32, #pg_allowed, $r0)
-	st(b32, #pg_gated, $r0)
-	st(b32, #pg_gate_cnt, $r0)
-	st(b32, #pg_auto, $r0)
+	clear b32 $r9
+	st(b32, #pg_init_done, $r9)
+	st(b32, #pg_allowed, $r9)
+	st(b32, #pg_gated, $r9)
+	st(b32, #pg_gate_cnt, $r9)
+	st(b32, #pg_auto, $r9)
 	imm32($r9, 0x015a11c0)
 	st(b32, #pg_idlefilth, $r9)
 	ret
