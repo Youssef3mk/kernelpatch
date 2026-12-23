@@ -9,6 +9,7 @@ struct nvkm_pll_vals;
 #define NVKM_CLK_CSTATE_DEFAULT -1 /* POSTed default */
 #define NVKM_CLK_CSTATE_BASE    -2 /* pstate base */
 #define NVKM_CLK_CSTATE_HIGHEST -3 /* highest possible */
+#define NVKM_CLK_CSTATE_AUTO    -4 /* automatic (highest allowed) */
 
 enum nv_clk_src {
 	nv_clk_src_crystal,
@@ -95,6 +96,12 @@ struct nvkm_clk {
 
 	int pwrsrc;
 	int pstate; /* current */
+	int cstate_req; /* requested cstate, or NVKM_CLK_CSTATE_AUTO */
+	int cstate_ret; /* result of last cstate request */
+	struct nvkm_cstate *cstate; /* cstate currently programmed */
+	u8  cstate_temp; /* temperature used when cstate was programmed */
+	bool cstate_restore; /* restore auto cstate once after manual mode */
+	struct mutex cstate_mutex; /* serializes cstate requests */
 	int ustate_ac; /* user-requested (-1 disabled, -2 perfmon) */
 	int ustate_dc; /* user-requested (-1 disabled, -2 perfmon) */
 	int astate; /* perfmon adjustment (base) */
@@ -119,6 +126,7 @@ struct nvkm_clk {
 
 int nvkm_clk_read(struct nvkm_clk *, enum nv_clk_src);
 int nvkm_clk_ustate(struct nvkm_clk *, int req, int pwr);
+int nvkm_clk_cstate(struct nvkm_clk *, int req);
 int nvkm_clk_astate(struct nvkm_clk *, int req, int rel, bool wait);
 int nvkm_clk_dstate(struct nvkm_clk *, int req, int rel);
 int nvkm_clk_tstate(struct nvkm_clk *, u8 temperature);

@@ -77,7 +77,7 @@ nvkm_clk_adjust(struct nvkm_clk *clk, bool adjust,
  *****************************************************************************/
 static bool
 nvkm_cstate_valid(struct nvkm_clk *clk, struct nvkm_cstate *cstate,
-		  u32 max_volt, int temp)
+		  int max_volt, int temp)
 {
 	const struct nvkm_domain *domain = clk->domains;
 	struct nvkm_volt *volt = clk->subdev.device->volt;
@@ -102,39 +102,62 @@ nvkm_cstate_valid(struct nvkm_clk *clk, struct nvkm_cstate *cstate,
 	if (!volt)
 		return true;
 
+	if (max_volt < 0)
+		return false;
+
 	voltage = nvkm_volt_map(volt, cstate->voltage, temp);
 	if (voltage < 0)
 		return false;
-	return voltage <= min(max_volt, volt->max_uv);
+	return voltage <= min(max_volt, (int)volt->max_uv);
+}
+
+static int
+nvkm_cstate_max_volt(struct nvkm_clk *clk, int temp)
+{
+	struct nvkm_volt *volt = clk->subdev.device->volt;
+	int max_volt, map;
+
+	if (!volt)
+		return 0;
+
+	max_volt = (int)volt->max_uv;
+	if (volt->max0_id != 0xff) {
+		map = nvkm_volt_map(volt, volt->max0_id, temp);
+		if (map < 0)
+			return map;
+		max_volt = min(max_volt, map);
+	}
+	if (volt->max1_id != 0xff) {
+		map = nvkm_volt_map(volt, volt->max1_id, temp);
+		if (map < 0)
+			return map;
+		max_volt = min(max_volt, map);
+	}
+	if (volt->max2_id != 0xff) {
+		map = nvkm_volt_map(volt, volt->max2_id, temp);
+		if (map < 0)
+			return map;
+		max_volt = min(max_volt, map);
+	}
+	return max_volt;
+}
+
+static bool
+nvkm_cstate_check(struct nvkm_clk *clk, struct nvkm_cstate *cstate,
+		  int max_volt, int temp)
+{
+	return nvkm_cstate_valid(clk, cstate, max_volt, temp);
 }
 
 static struct nvkm_cstate *
 nvkm_cstate_find_best(struct nvkm_clk *clk, struct nvkm_pstate *pstate,
-		      struct nvkm_cstate *cstate)
+		      struct nvkm_cstate *cstate, int max_volt, int temp)
 {
-	struct nvkm_device *device = clk->subdev.device;
-	struct nvkm_volt *volt = device->volt;
-	int max_volt;
-
 	if (!pstate || !cstate)
 		return NULL;
 
-	if (!volt)
-		return cstate;
-
-	max_volt = volt->max_uv;
-	if (volt->max0_id != 0xff)
-		max_volt = min(max_volt,
-			       nvkm_volt_map(volt, volt->max0_id, clk->temp));
-	if (volt->max1_id != 0xff)
-		max_volt = min(max_volt,
-			       nvkm_volt_map(volt, volt->max1_id, clk->temp));
-	if (volt->max2_id != 0xff)
-		max_volt = min(max_volt,
-			       nvkm_volt_map(volt, volt->max2_id, clk->temp));
-
 	list_for_each_entry_from_reverse(cstate, &pstate->list, head) {
-		if (nvkm_cstate_valid(clk, cstate, max_volt, clk->temp))
+		if (nvkm_cstate_check(clk, cstate, max_volt, temp))
 			return cstate;
 	}
 
@@ -156,24 +179,62 @@ nvkm_cstate_get(struct nvkm_clk *clk, struct nvkm_pstate *pstate, int cstatei)
 	return NULL;
 }
 
+static struct nvkm_cstate *
+nvkm_cstate_select(struct nvkm_clk *clk, struct nvkm_pstate *pstate,
+		   int cstatei, bool strict, int *ret)
+{
+	struct nvkm_cstate *cstate;
+	u8 temp = clk->temp;
+	int max_volt;
+
+	*ret = 0;
+	if (!pstate) {
+		*ret = -EINVAL;
+		return NULL;
+	}
+
+	if (list_empty(&pstate->list)) {
+		if (strict) {
+			*ret = -EINVAL;
+			return NULL;
+		}
+		return &pstate->base;
+	}
+
+	max_volt = nvkm_cstate_max_volt(clk, temp);
+
+	cstate = nvkm_cstate_get(clk, pstate, cstatei);
+	if (!cstate) {
+		*ret = -EINVAL;
+		return NULL;
+	}
+
+	if (strict) {
+		if (!nvkm_cstate_check(clk, cstate, max_volt, temp)) {
+			*ret = -EINVAL;
+			return NULL;
+		}
+		return cstate;
+	}
+
+	cstate = nvkm_cstate_find_best(clk, pstate, cstate, max_volt, temp);
+	if (!cstate)
+		*ret = -EINVAL;
+	return cstate;
+}
+
 static int
-nvkm_cstate_prog(struct nvkm_clk *clk, struct nvkm_pstate *pstate, int cstatei)
+nvkm_cstate_prog(struct nvkm_clk *clk, struct nvkm_pstate *pstate,
+		 struct nvkm_cstate *cstate)
 {
 	struct nvkm_subdev *subdev = &clk->subdev;
 	struct nvkm_device *device = subdev->device;
 	struct nvkm_therm *therm = device->therm;
 	struct nvkm_volt *volt = device->volt;
-	struct nvkm_cstate *cstate;
 	int ret;
 
-	if (!list_empty(&pstate->list)) {
-		cstate = nvkm_cstate_get(clk, pstate, cstatei);
-		cstate = nvkm_cstate_find_best(clk, pstate, cstate);
-		if (!cstate)
-			return -EINVAL;
-	} else {
-		cstate = &pstate->base;
-	}
+	if (!cstate)
+		return -EINVAL;
 
 	if (therm) {
 		ret = nvkm_therm_cstate(therm, pstate->fanspeed, +1);
@@ -196,6 +257,10 @@ nvkm_cstate_prog(struct nvkm_clk *clk, struct nvkm_pstate *pstate, int cstatei)
 	if (ret == 0) {
 		ret = clk->func->prog(clk);
 		clk->func->tidy(clk);
+		if (ret == 0) {
+			clk->cstate = cstate;
+			clk->cstate_temp = clk->temp;
+		}
 	}
 
 	if (volt) {
@@ -265,6 +330,23 @@ nvkm_cstate_new(struct nvkm_clk *clk, int idx, struct nvkm_pstate *pstate)
 /******************************************************************************
  * P-States
  *****************************************************************************/
+static struct nvkm_pstate *
+nvkm_pstate_get(struct nvkm_clk *clk, int pstatei)
+{
+	struct nvkm_pstate *pstate;
+	int idx = 0;
+
+	if (pstatei < 0)
+		return NULL;
+
+	list_for_each_entry(pstate, &clk->states, head) {
+		if (idx++ == pstatei)
+			return pstate;
+	}
+
+	return NULL;
+}
+
 static int
 nvkm_pstate_prog(struct nvkm_clk *clk, int pstatei)
 {
@@ -272,17 +354,11 @@ nvkm_pstate_prog(struct nvkm_clk *clk, int pstatei)
 	struct nvkm_fb *fb = subdev->device->fb;
 	struct nvkm_pci *pci = subdev->device->pci;
 	struct nvkm_pstate *pstate;
-	bool found = false;
-	int ret, idx = 0;
+	struct nvkm_cstate *cstate;
+	int ret;
 
-	list_for_each_entry(pstate, &clk->states, head) {
-		if (idx++ == pstatei) {
-			found = true;
-			break;
-		}
-	}
-
-	if (!found)
+	pstate = nvkm_pstate_get(clk, pstatei);
+	if (!pstate)
 		return -EINVAL;
 
 	nvkm_debug(subdev, "setting performance state %d\n", pstatei);
@@ -301,7 +377,11 @@ nvkm_pstate_prog(struct nvkm_clk *clk, int pstatei)
 		ram->func->tidy(ram);
 	}
 
-	return nvkm_cstate_prog(clk, pstate, NVKM_CLK_CSTATE_HIGHEST);
+	cstate = nvkm_cstate_select(clk, pstate, NVKM_CLK_CSTATE_HIGHEST,
+				    false, &ret);
+	if (!cstate)
+		return ret;
+	return nvkm_cstate_prog(clk, pstate, cstate);
 }
 
 static void
@@ -309,7 +389,7 @@ nvkm_pstate_work(struct work_struct *work)
 {
 	struct nvkm_clk *clk = container_of(work, typeof(*clk), work);
 	struct nvkm_subdev *subdev = &clk->subdev;
-	int pstate;
+	int pstate, old_pstate = clk->pstate;
 
 	if (!atomic_xchg(&clk->waiting, 0))
 		return;
@@ -325,15 +405,69 @@ nvkm_pstate_work(struct work_struct *work)
 		pstate = min(pstate, clk->state_nr - 1);
 		pstate = max(pstate, clk->dstate);
 	} else {
-		pstate = clk->pstate = -1;
+		pstate = -1;
 	}
 
 	nvkm_trace(subdev, "-> %d\n", pstate);
-	if (pstate != clk->pstate) {
-		int ret = nvkm_pstate_prog(clk, pstate);
-		if (ret) {
-			nvkm_error(subdev, "error setting pstate %d: %d\n",
-				   pstate, ret);
+	if (pstate != old_pstate) {
+		bool manual = clk->cstate_req != NVKM_CLK_CSTATE_AUTO;
+		int ret;
+
+		clk->cstate_req = NVKM_CLK_CSTATE_AUTO;
+		clk->cstate_ret = manual ? -EAGAIN : 0;
+		clk->cstate = NULL;
+		clk->cstate_temp = 0xff;
+		clk->cstate_restore = false;
+
+		if (pstate < 0) {
+			clk->pstate = -1;
+		} else {
+			ret = nvkm_pstate_prog(clk, pstate);
+			if (ret) {
+				nvkm_error(subdev,
+					   "error setting pstate %d: %d\n",
+					   pstate, ret);
+				clk->cstate_ret = ret;
+			}
+		}
+	} else if (pstate >= 0 &&
+		   (clk->cstate_req != NVKM_CLK_CSTATE_AUTO ||
+		    clk->cstate_restore)) {
+		bool manual = clk->cstate_req != NVKM_CLK_CSTATE_AUTO;
+		struct nvkm_pstate *pstatee = nvkm_pstate_get(clk, pstate);
+		struct nvkm_cstate *cstate;
+		int ret;
+
+		clk->cstate_restore = false;
+		if (manual) {
+			cstate = nvkm_cstate_select(clk, pstatee,
+						    clk->cstate_req, true,
+						    &ret);
+			if (!cstate) {
+				clk->cstate_req = NVKM_CLK_CSTATE_AUTO;
+				clk->cstate_ret = ret;
+				cstate = nvkm_cstate_select(clk, pstatee,
+							    NVKM_CLK_CSTATE_HIGHEST,
+							    false, &ret);
+			} else {
+				clk->cstate_ret = 0;
+			}
+		} else {
+			cstate = nvkm_cstate_select(clk, pstatee,
+						    NVKM_CLK_CSTATE_HIGHEST,
+						    false, &ret);
+			clk->cstate_ret = ret;
+		}
+
+		if (cstate &&
+		    (cstate != clk->cstate || clk->cstate_temp != clk->temp)) {
+			ret = nvkm_cstate_prog(clk, pstatee, cstate);
+			if (ret) {
+				nvkm_error(subdev,
+					   "error setting cstate %d: %d\n",
+					   cstate->id, ret);
+				clk->cstate_ret = ret;
+			}
 		}
 	}
 
@@ -541,6 +675,48 @@ nvkm_clk_ustate(struct nvkm_clk *clk, int req, int pwr)
 }
 
 int
+nvkm_clk_cstate(struct nvkm_clk *clk, int req)
+{
+	struct nvkm_pstate *pstate;
+	struct nvkm_cstate *cstate;
+	int ret;
+
+	mutex_lock(&clk->cstate_mutex);
+
+	if (req != NVKM_CLK_CSTATE_AUTO) {
+		pstate = nvkm_pstate_get(clk, clk->pstate);
+		if (!pstate) {
+			ret = -ENODEV;
+			goto out;
+		}
+
+		cstate = nvkm_cstate_select(clk, pstate, req, true, &ret);
+		if (!cstate) {
+			ret = ret ? ret : -EINVAL;
+			goto out;
+		}
+	}
+
+	if (req == NVKM_CLK_CSTATE_AUTO &&
+	    clk->cstate_req != NVKM_CLK_CSTATE_AUTO)
+		clk->cstate_restore = true;
+
+	clk->cstate_ret = 0;
+	clk->cstate_req = req;
+	nvkm_pstate_calc(clk, false);
+	flush_work(&clk->work);
+
+	if (req != NVKM_CLK_CSTATE_AUTO && clk->cstate_req != req)
+		ret = clk->cstate_ret ? clk->cstate_ret : -EAGAIN;
+	else
+		ret = clk->cstate_ret;
+
+out:
+	mutex_unlock(&clk->cstate_mutex);
+	return ret;
+}
+
+int
 nvkm_clk_astate(struct nvkm_clk *clk, int req, int rel, bool wait)
 {
 	if (!rel) clk->astate  = req;
@@ -592,6 +768,11 @@ nvkm_clk_fini(struct nvkm_subdev *subdev, enum nvkm_suspend_state suspend)
 {
 	struct nvkm_clk *clk = nvkm_clk(subdev);
 	flush_work(&clk->work);
+	clk->cstate_req = NVKM_CLK_CSTATE_AUTO;
+	clk->cstate_ret = 0;
+	clk->cstate = NULL;
+	clk->cstate_temp = 0xff;
+	clk->cstate_restore = false;
 	if (clk->func->fini)
 		clk->func->fini(clk);
 	return 0;
@@ -607,6 +788,11 @@ nvkm_clk_init(struct nvkm_subdev *subdev)
 	memset(&clk->bstate, 0x00, sizeof(clk->bstate));
 	INIT_LIST_HEAD(&clk->bstate.list);
 	clk->bstate.pstate = 0xff;
+	clk->cstate_req = NVKM_CLK_CSTATE_AUTO;
+	clk->cstate_ret = 0;
+	clk->cstate = NULL;
+	clk->cstate_temp = 0xff;
+	clk->cstate_restore = false;
 
 	while (clock->name != nv_clk_src_max) {
 		ret = nvkm_clk_read(clk, clock->name);
@@ -678,6 +864,10 @@ nvkm_clk_ctor(const struct nvkm_clk_func *func, struct nvkm_device *device,
 	clk->func = func;
 	INIT_LIST_HEAD(&clk->states);
 	clk->domains = func->domains;
+	clk->cstate_req = NVKM_CLK_CSTATE_AUTO;
+	clk->cstate_temp = 0xff;
+	clk->cstate_restore = false;
+	mutex_init(&clk->cstate_mutex);
 	clk->ustate_ac = -1;
 	clk->ustate_dc = -1;
 	clk->allow_reclock = allow_reclock;

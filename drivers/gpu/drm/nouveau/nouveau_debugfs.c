@@ -33,6 +33,7 @@
 #include <drm/ttm/ttm_resource.h>
 #include <nvif/class.h>
 #include <nvif/if0001.h>
+#include <subdev/volt.h>
 #include "nouveau_debugfs.h"
 #include "nouveau_drv.h"
 
@@ -222,6 +223,149 @@ nouveau_debugfs_pstate_open(struct inode *inode, struct file *file)
 	return single_open(file, nouveau_debugfs_pstate_get, inode->i_private);
 }
 
+static struct nvkm_pstate *
+nouveau_debugfs_cstate_pstate(struct nvkm_clk *clk)
+{
+	struct nvkm_pstate *pstate;
+	int idx = 0;
+
+	if (!clk || clk->pstate < 0)
+		return NULL;
+
+	list_for_each_entry(pstate, &clk->states, head) {
+		if (idx++ == clk->pstate)
+			return pstate;
+	}
+
+	return NULL;
+}
+
+static u32
+nouveau_debugfs_cstate_core(struct nvkm_clk *clk, struct nvkm_cstate *cstate)
+{
+	const struct nvkm_domain *domain;
+
+	for (domain = clk->domains; domain->name != nv_clk_src_max; domain++) {
+		if (domain->mname && !strcmp(domain->mname, "core")) {
+			u32 freq = cstate->domain[domain->name];
+
+			return freq / (domain->mdiv ? domain->mdiv : 1000);
+		}
+	}
+
+	return cstate->domain[nv_clk_src_core] / 1000;
+}
+
+static int
+nouveau_debugfs_cstate_get(struct seq_file *m, void *data)
+{
+	struct drm_device *drm = m->private;
+	struct nouveau_drm *nouveau = nouveau_drm(drm);
+	struct nvkm_clk *clk = nvxx_clk(nouveau);
+	struct nvkm_pstate *pstate;
+	struct nvkm_cstate *cstate;
+	struct nvkm_volt *volt;
+	int ret;
+
+	if (!clk)
+		return -ENODEV;
+
+	ret = pm_runtime_get_sync(drm->dev);
+	if (ret < 0 && ret != -EACCES) {
+		pm_runtime_put_autosuspend(drm->dev);
+		return ret;
+	}
+
+	seq_printf(m, "mode: %s\n",
+		   clk->cstate_req == NVKM_CLK_CSTATE_AUTO ? "auto" : "manual");
+	if (clk->cstate_req != NVKM_CLK_CSTATE_AUTO)
+		seq_printf(m, "requested: %d\n", clk->cstate_req);
+
+	pstate = nouveau_debugfs_cstate_pstate(clk);
+	if (!pstate) {
+		seq_puts(m, "pstate: none\n");
+		goto out;
+	}
+
+	seq_printf(m, "pstate: %02x\n", pstate->pstate);
+	volt = nvxx_volt(nouveau);
+	list_for_each_entry(cstate, &pstate->list, head) {
+		int uv = volt ? nvkm_volt_map(volt, cstate->voltage,
+					      clk->temp) : -ENODEV;
+
+		seq_printf(m, "%s cstate %u: core %u MHz voltage ",
+			   cstate == clk->cstate ? "*" : " ",
+			   cstate->id,
+			   nouveau_debugfs_cstate_core(clk, cstate));
+		if (uv >= 0)
+			seq_printf(m, "%d.%03d mV\n", uv / 1000, uv % 1000);
+		else
+			seq_puts(m, "unknown\n");
+	}
+
+out:
+	pm_runtime_mark_last_busy(drm->dev);
+	pm_runtime_put_autosuspend(drm->dev);
+	return 0;
+}
+
+static ssize_t
+nouveau_debugfs_cstate_set(struct file *file, const char __user *ubuf,
+			   size_t len, loff_t *offp)
+{
+	struct seq_file *m = file->private_data;
+	struct drm_device *drm = m->private;
+	struct nouveau_drm *nouveau = nouveau_drm(drm);
+	struct nvkm_clk *clk = nvxx_clk(nouveau);
+	char buf[32] = {}, *cur;
+	long value;
+	int req, ret;
+
+	if (!clk)
+		return -ENODEV;
+
+	if (len >= sizeof(buf))
+		return -EINVAL;
+
+	if (copy_from_user(buf, ubuf, len))
+		return -EFAULT;
+
+	cur = strstrip(buf);
+	if (!*cur)
+		return -EINVAL;
+
+	if (!strcasecmp(cur, "auto"))
+		req = NVKM_CLK_CSTATE_AUTO;
+	else {
+		ret = kstrtol(cur, 10, &value);
+		if (ret)
+			return ret;
+		if (value < 0 || value > 255)
+			return -EINVAL;
+		req = value;
+	}
+
+	ret = pm_runtime_get_sync(drm->dev);
+	if (ret < 0 && ret != -EACCES) {
+		pm_runtime_put_autosuspend(drm->dev);
+		return ret;
+	}
+
+	ret = nvkm_clk_cstate(clk, req);
+	pm_runtime_mark_last_busy(drm->dev);
+	pm_runtime_put_autosuspend(drm->dev);
+	if (ret < 0)
+		return ret;
+
+	return len;
+}
+
+static int
+nouveau_debugfs_cstate_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, nouveau_debugfs_cstate_get, inode->i_private);
+}
+
 static void
 nouveau_debugfs_gpuva_regions(struct seq_file *m, struct nouveau_uvmm *uvmm)
 {
@@ -268,6 +412,14 @@ static const struct file_operations nouveau_pstate_fops = {
 	.release = single_release,
 };
 
+static const struct file_operations nouveau_cstate_fops = {
+	.owner = THIS_MODULE,
+	.open = nouveau_debugfs_cstate_open,
+	.read = seq_read,
+	.write = nouveau_debugfs_cstate_set,
+	.release = single_release,
+};
+
 static struct drm_info_list nouveau_debugfs_list[] = {
 	{ "vbios.rom",  nouveau_debugfs_vbios_image, 0, NULL },
 	{ "strap_peek", nouveau_debugfs_strap_peek, 0, NULL },
@@ -280,6 +432,7 @@ static const struct nouveau_debugfs_files {
 	const struct file_operations *fops;
 } nouveau_debugfs_files[] = {
 	{"pstate", &nouveau_pstate_fops},
+	{"cstate", &nouveau_cstate_fops},
 };
 
 void
