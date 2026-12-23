@@ -230,16 +230,25 @@ gf100_fermi_mthd_zbc_depth(struct nvkm_object *object, void *data, u32 size)
 static int
 gf100_fermi_mthd(struct nvkm_object *object, u32 mthd, void *data, u32 size)
 {
+	struct gf100_gr *gr = gf100_gr(nvkm_gr(object->engine));
+	struct nvkm_device *device = gr->base.engine.subdev.device;
+	int ret;
+
 	nvif_ioctl(object, "fermi mthd %08x\n", mthd);
+	nvkm_pmu_elpg_disallow(device->pmu);
 	switch (mthd) {
 	case FERMI_A_ZBC_COLOR:
-		return gf100_fermi_mthd_zbc_color(object, data, size);
+		ret = gf100_fermi_mthd_zbc_color(object, data, size);
+		break;
 	case FERMI_A_ZBC_DEPTH:
-		return gf100_fermi_mthd_zbc_depth(object, data, size);
+		ret = gf100_fermi_mthd_zbc_depth(object, data, size);
+		break;
 	default:
+		ret = -EINVAL;
 		break;
 	}
-	return -EINVAL;
+	nvkm_pmu_elpg_allow(device->pmu);
+	return ret;
 }
 
 const struct nvkm_object_func
@@ -773,12 +782,15 @@ static int
 gf100_gr_fecs_start_ctxsw(struct nvkm_gr *base)
 {
 	struct gf100_gr *gr = gf100_gr(base);
+	struct nvkm_device *device = gr->base.engine.subdev.device;
 	int ret = 0;
 
 	mutex_lock(&gr->fecs.mutex);
 	if (!--gr->fecs.disable) {
 		if (WARN_ON(ret = gf100_gr_fecs_ctrl_ctxsw(gr, 0x39)))
 			gr->fecs.disable++;
+		else
+			nvkm_pmu_elpg_allow(device->pmu);
 	}
 	mutex_unlock(&gr->fecs.mutex);
 	return ret;
@@ -788,12 +800,16 @@ static int
 gf100_gr_fecs_stop_ctxsw(struct nvkm_gr *base)
 {
 	struct gf100_gr *gr = gf100_gr(base);
+	struct nvkm_device *device = gr->base.engine.subdev.device;
 	int ret = 0;
 
 	mutex_lock(&gr->fecs.mutex);
 	if (!gr->fecs.disable++) {
-		if (WARN_ON(ret = gf100_gr_fecs_ctrl_ctxsw(gr, 0x38)))
+		nvkm_pmu_elpg_disallow(device->pmu);
+		if (WARN_ON(ret = gf100_gr_fecs_ctrl_ctxsw(gr, 0x38))) {
 			gr->fecs.disable--;
+			nvkm_pmu_elpg_allow(device->pmu);
+		}
 	}
 	mutex_unlock(&gr->fecs.mutex);
 	return ret;
@@ -2161,6 +2177,10 @@ gf100_gr_init_(struct nvkm_gr *base)
 
 err_elpg:
 	nvkm_pmu_elpg_allow(device->pmu);
+	if (device->pmu && device->pmu->elpg.gr_fini) {
+		device->pmu->elpg.gr_fini = false;
+		nvkm_pmu_elpg_allow(device->pmu);
+	}
 	return ret;
 }
 
@@ -2389,7 +2409,9 @@ gf100_gr_reset(struct nvkm_gr *base)
 	struct nvkm_subdev *subdev = &base->engine.subdev;
 	struct nvkm_device *device = subdev->device;
 	struct gf100_gr *gr = gf100_gr(base);
+	int ret;
 
+	nvkm_pmu_elpg_disallow(device->pmu);
 	nvkm_mask(device, 0x400500, 0x00000001, 0x00000000);
 
 	WARN_ON(gf100_gr_fecs_halt_pipeline(gr));
@@ -2400,7 +2422,9 @@ gf100_gr_reset(struct nvkm_gr *base)
 		gr->func->gpccs.reset(gr);
 
 	nvkm_mc_enable(device, subdev->type, subdev->inst);
-	return subdev->func->init(subdev);
+	ret = subdev->func->init(subdev);
+	nvkm_pmu_elpg_allow(device->pmu);
+	return ret;
 }
 
 int
