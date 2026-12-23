@@ -30,6 +30,11 @@ struct nvkm_pmu_func {
 	void (*recv)(struct nvkm_pmu *);
 	int (*initmsg)(struct nvkm_pmu *);
 	void (*pgob)(struct nvkm_pmu *, bool);
+	int (*elpg_allow)(struct nvkm_pmu *);
+	int (*elpg_disallow)(struct nvkm_pmu *);
+	int (*elpg_stat)(struct nvkm_pmu *, u32 *, u32 *);
+	int (*elpg_gate)(struct nvkm_pmu *);
+	int (*elpg_ungate)(struct nvkm_pmu *);
 };
 
 extern const struct nvkm_falcon_func gt215_pmu_flcn;

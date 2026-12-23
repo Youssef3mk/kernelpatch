@@ -33,11 +33,24 @@ struct nvkm_pmu {
 		u32 message;
 		u32 data[2];
 	} recv;
+
+	struct {
+		struct mutex mutex;
+		bool supported;
+		bool enabled;
+		bool initialized;
+		int refcnt;
+	} elpg;
 };
 
 int nvkm_pmu_send(struct nvkm_pmu *, u32 reply[2], u32 process,
 		  u32 message, u32 data0, u32 data1);
 void nvkm_pmu_pgob(struct nvkm_pmu *, bool enable);
+int nvkm_pmu_elpg_allow(struct nvkm_pmu *);
+int nvkm_pmu_elpg_disallow(struct nvkm_pmu *);
+int nvkm_pmu_elpg_stat(struct nvkm_pmu *, u32 *pmu_state, u32 *hw_stat);
+int nvkm_pmu_elpg_gate(struct nvkm_pmu *);
+int nvkm_pmu_elpg_ungate(struct nvkm_pmu *);
 bool nvkm_pmu_fan_controlled(struct nvkm_device *);
 
 int gt215_pmu_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_pmu **);

@@ -902,6 +902,7 @@ gf100_gr_fecs_discover_reglist_image_size(struct gf100_gr *gr, u32 *psize)
 static int
 gf100_gr_fecs_elpg_bind(struct gf100_gr *gr)
 {
+	struct nvkm_device *device = gr->base.engine.subdev.device;
 	u32 size;
 	int ret;
 
@@ -909,16 +910,42 @@ gf100_gr_fecs_elpg_bind(struct gf100_gr *gr)
 	if (ret)
 		return ret;
 
-	/*XXX: We need to allocate + map the above into PMU's inst block,
-	 *     which which means we probably need a proper PMU before we
-	 *     even bother.
-	 */
+	if (!gr->elpg_inst) {
+		ret = nvkm_memory_new(device, NVKM_MEM_TARGET_INST, 0x1000,
+				      0, true, &gr->elpg_inst);
+		if (ret)
+			return ret;
 
-	ret = gf100_gr_fecs_set_reglist_bind_instance(gr, 0);
+		ret = nvkm_vmm_new(device, 0, 0, NULL, 0, NULL, "elpg",
+				   &gr->elpg_vmm);
+		if (ret)
+			return ret;
+
+		ret = nvkm_vmm_join(gr->elpg_vmm, gr->elpg_inst);
+		if (ret)
+			return ret;
+
+		ret = nvkm_memory_new(device, NVKM_MEM_TARGET_INST, size,
+				      0x100, true, &gr->elpg_buf);
+		if (ret)
+			return ret;
+
+		ret = nvkm_vmm_get(gr->elpg_vmm, 12, size, &gr->elpg_vma);
+		if (ret)
+			return ret;
+
+		ret = nvkm_memory_map(gr->elpg_buf, 0, gr->elpg_vmm,
+				      gr->elpg_vma, NULL, 0);
+		if (ret)
+			return ret;
+	}
+
+	ret = gf100_gr_fecs_set_reglist_bind_instance(gr,
+			nvkm_memory_addr(gr->elpg_inst) >> 12);
 	if (ret)
 		return ret;
 
-	return gf100_gr_fecs_set_reglist_virtual_address(gr, 0);
+	return gf100_gr_fecs_set_reglist_virtual_address(gr, gr->elpg_vma->addr);
 }
 
 static int
@@ -1819,7 +1846,8 @@ gf100_gr_init_ctxctl_ext(struct gf100_gr *gr)
 	 *     have here show RM enabling it on Kepler/Turing, but none
 	 *     of the GPUs between those.  NVGPU decides this by PCIID.
 	 */
-	if (0) {
+	if (device->chipset == 0xe4 &&
+	    nvkm_boolopt(device->cfgopt, "NvPmElpg", false)) {
 		ret = gf100_gr_fecs_elpg_bind(gr);
 		if (ret)
 			return ret;
@@ -2094,6 +2122,7 @@ gf100_gr_init_(struct nvkm_gr *base)
 		nvkm_rd32(device, 0x000200);
 	}
 
+	nvkm_pmu_elpg_disallow(device->pmu);
 	nvkm_pmu_pgob(gr->base.engine.subdev.device->pmu, false);
 
 	ret = nvkm_falcon_get(&gr->fecs.falcon, subdev);
@@ -2109,6 +2138,7 @@ gf100_gr_init_(struct nvkm_gr *base)
 		return ret;
 
 	nvkm_inth_allow(&subdev->inth);
+	nvkm_pmu_elpg_allow(device->pmu);
 	return 0;
 }
 
@@ -2118,6 +2148,7 @@ gf100_gr_fini(struct nvkm_gr *base, bool suspend)
 	struct gf100_gr *gr = gf100_gr(base);
 	struct nvkm_subdev *subdev = &gr->base.engine.subdev;
 
+	nvkm_pmu_elpg_disallow(subdev->device->pmu);
 	nvkm_inth_block(&subdev->inth);
 
 	nvkm_falcon_put(&gr->gpccs.falcon, subdev);
@@ -2131,6 +2162,13 @@ gf100_gr_dtor(struct nvkm_gr *base)
 	struct gf100_gr *gr = gf100_gr(base);
 
 	kfree(gr->data);
+
+	nvkm_vmm_put(gr->elpg_vmm, &gr->elpg_vma);
+	nvkm_memory_unref(&gr->elpg_buf);
+	if (gr->elpg_vmm && gr->elpg_inst)
+		nvkm_vmm_part(gr->elpg_vmm, gr->elpg_inst);
+	nvkm_vmm_unref(&gr->elpg_vmm);
+	nvkm_memory_unref(&gr->elpg_inst);
 
 	nvkm_memory_unref(&gr->unknown);
 	nvkm_memory_unref(&gr->attrib_cb);

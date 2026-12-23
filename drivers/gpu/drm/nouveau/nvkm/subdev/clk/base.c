@@ -29,6 +29,7 @@
 #include <subdev/bios/perf.h>
 #include <subdev/bios/vpstate.h>
 #include <subdev/fb.h>
+#include <subdev/pmu.h>
 #include <subdev/therm.h>
 #include <subdev/volt.h>
 
@@ -422,7 +423,9 @@ nvkm_pstate_work(struct work_struct *work)
 		if (pstate < 0) {
 			clk->pstate = -1;
 		} else {
+			nvkm_pmu_elpg_disallow(clk->subdev.device->pmu);
 			ret = nvkm_pstate_prog(clk, pstate);
+			nvkm_pmu_elpg_allow(clk->subdev.device->pmu);
 			if (ret) {
 				nvkm_error(subdev,
 					   "error setting pstate %d: %d\n",
@@ -461,7 +464,9 @@ nvkm_pstate_work(struct work_struct *work)
 
 		if (cstate &&
 		    (cstate != clk->cstate || clk->cstate_temp != clk->temp)) {
+			nvkm_pmu_elpg_disallow(clk->subdev.device->pmu);
 			ret = nvkm_cstate_prog(clk, pstatee, cstate);
+			nvkm_pmu_elpg_allow(clk->subdev.device->pmu);
 			if (ret) {
 				nvkm_error(subdev,
 					   "error setting cstate %d: %d\n",

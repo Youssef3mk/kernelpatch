@@ -51,6 +51,81 @@ nvkm_pmu_pgob(struct nvkm_pmu *pmu, bool enable)
 		pmu->func->pgob(pmu, enable);
 }
 
+int
+nvkm_pmu_elpg_allow(struct nvkm_pmu *pmu)
+{
+	int ret = 0;
+
+	if (!pmu || !pmu->func->elpg_allow)
+		return 0;
+
+	mutex_lock(&pmu->elpg.mutex);
+	if (pmu->elpg.enabled && pmu->elpg.initialized)
+		ret = pmu->func->elpg_allow(pmu);
+	mutex_unlock(&pmu->elpg.mutex);
+	return ret;
+}
+
+int
+nvkm_pmu_elpg_disallow(struct nvkm_pmu *pmu)
+{
+	int ret = 0;
+
+	if (!pmu || !pmu->func->elpg_disallow)
+		return 0;
+
+	mutex_lock(&pmu->elpg.mutex);
+	if (pmu->elpg.enabled && pmu->elpg.initialized)
+		ret = pmu->func->elpg_disallow(pmu);
+	mutex_unlock(&pmu->elpg.mutex);
+	return ret;
+}
+
+int
+nvkm_pmu_elpg_stat(struct nvkm_pmu *pmu, u32 *pmu_state, u32 *hw_stat)
+{
+	int ret = -ENODEV;
+
+	if (!pmu || !pmu->func->elpg_stat)
+		return -ENODEV;
+
+	mutex_lock(&pmu->elpg.mutex);
+	if (pmu->elpg.initialized)
+		ret = pmu->func->elpg_stat(pmu, pmu_state, hw_stat);
+	mutex_unlock(&pmu->elpg.mutex);
+	return ret;
+}
+
+int
+nvkm_pmu_elpg_gate(struct nvkm_pmu *pmu)
+{
+	int ret = -ENODEV;
+
+	if (!pmu || !pmu->func->elpg_gate)
+		return -ENODEV;
+
+	mutex_lock(&pmu->elpg.mutex);
+	if (pmu->elpg.enabled && pmu->elpg.initialized)
+		ret = pmu->func->elpg_gate(pmu);
+	mutex_unlock(&pmu->elpg.mutex);
+	return ret;
+}
+
+int
+nvkm_pmu_elpg_ungate(struct nvkm_pmu *pmu)
+{
+	int ret = -ENODEV;
+
+	if (!pmu || !pmu->func->elpg_ungate)
+		return -ENODEV;
+
+	mutex_lock(&pmu->elpg.mutex);
+	if (pmu->elpg.enabled && pmu->elpg.initialized)
+		ret = pmu->func->elpg_ungate(pmu);
+	mutex_unlock(&pmu->elpg.mutex);
+	return ret;
+}
+
 static void
 nvkm_pmu_recv(struct work_struct *work)
 {
@@ -110,6 +185,7 @@ nvkm_pmu_dtor(struct nvkm_subdev *subdev)
 	nvkm_falcon_cmdq_del(&pmu->hpq);
 	nvkm_falcon_qmgr_del(&pmu->qmgr);
 	nvkm_falcon_dtor(&pmu->falcon);
+	mutex_destroy(&pmu->elpg.mutex);
 	mutex_destroy(&pmu->send.mutex);
 	return nvkm_pmu(subdev);
 }
@@ -131,6 +207,7 @@ nvkm_pmu_ctor(const struct nvkm_pmu_fwif *fwif, struct nvkm_device *device,
 	nvkm_subdev_ctor(&nvkm_pmu, device, type, inst, &pmu->subdev);
 
 	mutex_init(&pmu->send.mutex);
+	mutex_init(&pmu->elpg.mutex);
 
 	INIT_WORK(&pmu->recv.work, nvkm_pmu_recv);
 	init_waitqueue_head(&pmu->recv.wait);
