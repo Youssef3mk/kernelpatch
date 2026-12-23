@@ -42,9 +42,13 @@ struct gk104_therm {
 	const struct gk104_clkgate_engine_info *clkgate_order;
 	const struct gf100_idle_filter *idle_filter;
 	bool clkgate_active;
+	u32 pspoon_mask;
 };
 
 extern const struct gk104_clkgate_engine_info gk104_clkgate_engine_info[];
 extern const struct gf100_idle_filter gk104_idle_filter;
+
+void gk104_clkgate_pspoon_enable(struct nvkm_therm *, u32 mask);
+void gk104_clkgate_pspoon_disable(struct nvkm_therm *);
 
 #endif

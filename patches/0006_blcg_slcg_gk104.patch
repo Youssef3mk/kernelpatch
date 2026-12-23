@@ -127,13 +127,10 @@ diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/gr/gk104.c b/drivers/gpu/drm/no
  static const struct nvkm_therm_clkgate_pack
  gk104_clkgate_pack[] = {
  	{ gk104_clkgate_blcg_init_main_0 },
-@@ -380,6 +499,38 @@
- 	{ gk104_clkgate_blcg_init_rop_0 },
- 	{ gk104_clkgate_blcg_init_rop_crop_0 },
- 	{ gk104_clkgate_blcg_init_pxbar_0 },
-+	{}
-+};
-+
+@@ -383,6 +502,38 @@
+ 	{}
+ };
+ 
 +const struct nvkm_therm_clkgate_pack
 +gk104_clkgate_pack_full[] = {
 +	{ gk104_clkgate_blcg_init_main_0 },
@@ -163,9 +160,12 @@ diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/gr/gk104.c b/drivers/gpu/drm/no
 +	{ gk104_clkgate_blcg_init_pxbar_0 },
 +	{ gk104_clkgate_slcg_init_gr_0 },
 +	{ gk104_clkgate_slcg_init_pxbar_0 },
- 	{}
- };
- 
++	{}
++};
++
+ /*******************************************************************************
+  * PGRAPH engine/subdev functions
+  ******************************************************************************/
 @@ -492,6 +643,45 @@
  	}
  };
@@ -265,7 +265,7 @@ diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/fb/gk104.h b/drivers/gpu/drm/no
 diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c b/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c
 --- a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c
 +++ b/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c
-@@ -25,6 +25,84 @@
+@@ -25,6 +25,125 @@
  
  #include "priv.h"
  #include "gk104.h"
@@ -274,8 +274,12 @@ diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c b/drivers/gpu/drm
 +
 +/*
 + * NV390 BLCG group 10 (DAT_00d0bfa0, _nv018843rm, descriptors 0x000000 PMC,
-+ * 0x001000 PBUS, 0x002000 PFIFO, 0x040000 PSPOON, 0x08b000 UNK08B000) tables
-+ * for blocks not owned by GR or FB. Order follows the GK104 mmiotrace.
++ * 0x001000 PBUS, 0x002000 PFIFO, 0x08b000 UNK08B000) tables for blocks not
++ * owned by GR or FB. Order follows the GK104 mmiotrace.
++ *
++ * The 0x040000 PSPOON descriptor is programmed separately from FIFO init,
++ * because its registers can only be accessed once the PBDMAs are enabled
++ * through 0x000204.
 + */
 +static const struct nvkm_therm_clkgate_init
 +gk104_therm_clkgate_blcg_init_pmc_0[] = {
@@ -302,21 +306,12 @@ diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c b/drivers/gpu/drm
 +	{}
 +};
 +
-+static const struct nvkm_therm_clkgate_init
-+gk104_therm_clkgate_blcg_init_pspoon_0[] = {
-+	{ 0x040130, 1, 0x0000c242 },
-+	{ 0x042130, 1, 0x0000c242 },
-+	{ 0x044130, 1, 0x0000c242 },
-+	{}
-+};
-+
 +static const struct nvkm_therm_clkgate_pack
 +gk104_therm_clkgate_pack[] = {
 +	{ gk104_therm_clkgate_blcg_init_pmc_0 },
 +	{ gk104_therm_clkgate_blcg_init_unk08b000_0 },
 +	{ gk104_therm_clkgate_blcg_init_pbus_0 },
 +	{ gk104_therm_clkgate_blcg_init_pfifo_0 },
-+	{ gk104_therm_clkgate_blcg_init_pspoon_0 },
 +	{}
 +};
 +
@@ -347,10 +342,56 @@ diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c b/drivers/gpu/drm
 +		}
 +	}
 +}
++
++void
++gk104_clkgate_pspoon_enable(struct nvkm_therm *base, u32 mask)
++{
++	struct gk104_therm *therm;
++	struct nvkm_device *dev;
++	u32 bits = mask & 0x7;
++	int i;
++
++	if (!base || base->subdev.device->chipset != 0xe4 ||
++	    !base->clkgating_enabled || !bits)
++		return;
++
++	therm = gk104_therm(base);
++	dev = base->subdev.device;
++
++	for (i = 0; i < 3; i++) {
++		if (bits & BIT(i))
++			nvkm_wr32(dev, 0x040130 + i * 0x2000, 0x0000c242);
++	}
++	therm->pspoon_mask |= bits;
++}
++
++void
++gk104_clkgate_pspoon_disable(struct nvkm_therm *base)
++{
++	struct gk104_therm *therm;
++	struct nvkm_device *dev;
++	u32 bits;
++	int i;
++
++	if (!base || base->subdev.device->chipset != 0xe4)
++		return;
++
++	therm = gk104_therm(base);
++	dev = base->subdev.device;
++	bits = therm->pspoon_mask;
++	if (!bits)
++		return;
++
++	for (i = 0; i < 3; i++) {
++		if (bits & BIT(i))
++			nvkm_wr32(dev, 0x040130 + i * 0x2000, 0);
++	}
++	therm->pspoon_mask = 0;
++}
  
  void
  gk104_clkgate_enable(struct nvkm_therm *base)
-@@ -34,9 +112,13 @@
+@@ -34,9 +153,13 @@
  	const struct gk104_clkgate_engine_info *order = therm->clkgate_order;
  	int i;
  
@@ -365,7 +406,7 @@ diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c b/drivers/gpu/drm
  			continue;
  
  		nvkm_mask(dev, 0x20200 + order[i].offset, 0xff00, 0x4500);
-@@ -48,11 +130,13 @@
+@@ -48,11 +171,13 @@
  
  	/* Enable clockgating (ENG_CLK = RUN->AUTO) */
  	for (i = 0; order[i].type != NVKM_SUBDEV_NR; i++) {
@@ -380,7 +421,7 @@ diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c b/drivers/gpu/drm
  }
  
  void
-@@ -65,10 +149,22 @@
+@@ -65,11 +190,23 @@
  
  	/* ENG_CLK = AUTO->RUN, ENG_PWR = RUN->AUTO */
  	for (i = 0; order[i].type != NVKM_SUBDEV_NR; i++) {
@@ -389,7 +430,7 @@ diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c b/drivers/gpu/drm
  			continue;
  
  		nvkm_mask(dev, 0x20200 + order[i].offset, 0xff, 0x54);
-+	}
+ 	}
 +
 +	/*
 +	 * Clear programmed BLCG and SLCG register tables. BLCG clearing matches
@@ -401,17 +442,88 @@ diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.c b/drivers/gpu/drm
 +		gk104_clkgate_clear_pack(dev, gk104_fb_clkgate_pack);
 +		gk104_clkgate_clear_pack(dev, gk104_clkgate_pack_full);
 +		therm->clkgate_active = false;
- 	}
++	}
  }
  
+ const struct gk104_clkgate_engine_info gk104_clkgate_engine_info[] = {
 diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.h b/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.h
 --- a/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.h
 +++ b/drivers/gpu/drm/nouveau/nvkm/subdev/therm/gk104.h
-@@ -41,6 +41,7 @@
+@@ -41,9 +41,14 @@
  
  	const struct gk104_clkgate_engine_info *clkgate_order;
  	const struct gf100_idle_filter *idle_filter;
 +	bool clkgate_active;
++	u32 pspoon_mask;
  };
  
  extern const struct gk104_clkgate_engine_info gk104_clkgate_engine_info[];
+ extern const struct gf100_idle_filter gk104_idle_filter;
+ 
++void gk104_clkgate_pspoon_enable(struct nvkm_therm *, u32 mask);
++void gk104_clkgate_pspoon_disable(struct nvkm_therm *);
++
+ #endif
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/fifo/priv.h b/drivers/gpu/drm/nouveau/nvkm/engine/fifo/priv.h
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/fifo/priv.h
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/fifo/priv.h
+@@ -22,6 +22,7 @@
+ 	int (*runl_ctor)(struct nvkm_fifo *);
+ 
+ 	void (*init)(struct nvkm_fifo *);
++	void (*fini)(struct nvkm_fifo *);
+ 	void (*init_pbdmas)(struct nvkm_fifo *, u32 mask);
+ 
+ 	irqreturn_t (*intr)(struct nvkm_inth *);
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/fifo/base.c b/drivers/gpu/drm/nouveau/nvkm/engine/fifo/base.c
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/fifo/base.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/fifo/base.c
+@@ -132,6 +132,9 @@
+ 	nvkm_runl_foreach(runl, fifo)
+ 		nvkm_runl_fini(runl);
+ 
++	if (fifo->func->fini)
++		fifo->func->fini(fifo);
++
+ 	return 0;
+ }
+ 
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c b/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c
+@@ -33,6 +33,8 @@
+ #include <subdev/mmu.h>
+ #include <subdev/top.h>
+ 
++#include "../../subdev/therm/gk104.h"
++
+ #include <nvif/class.h>
+ #include <nvif/if900d.h>
+ 
+@@ -752,9 +754,18 @@
+ 	struct nvkm_device *device = fifo->engine.subdev.device;
+ 
+ 	nvkm_wr32(device, 0x000204, mask);
++	gk104_clkgate_pspoon_enable(device->therm, mask);
+ 	nvkm_mask(device, 0x002a04, 0xbfffffff, 0xbfffffff);
+ }
+ 
++static void
++gk104_fifo_fini(struct nvkm_fifo *fifo)
++{
++	struct nvkm_device *device = fifo->engine.subdev.device;
++
++	gk104_clkgate_pspoon_disable(device->therm);
++}
++
+ void
+ gk104_fifo_init(struct nvkm_fifo *fifo)
+ {
+@@ -826,6 +837,7 @@
+ 	.runq_nr = gf100_fifo_runq_nr,
+ 	.runl_ctor = gk104_fifo_runl_ctor,
+ 	.init = gk104_fifo_init,
++	.fini = gk104_fifo_fini,
+ 	.init_pbdmas = gk104_fifo_init_pbdmas,
+ 	.intr = gk104_fifo_intr,
+ 	.intr_mmu_fault_unit = gf100_fifo_intr_mmu_fault_unit,

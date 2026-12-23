@@ -30,8 +30,12 @@
 
 /*
  * NV390 BLCG group 10 (DAT_00d0bfa0, _nv018843rm, descriptors 0x000000 PMC,
- * 0x001000 PBUS, 0x002000 PFIFO, 0x040000 PSPOON, 0x08b000 UNK08B000) tables
- * for blocks not owned by GR or FB. Order follows the GK104 mmiotrace.
+ * 0x001000 PBUS, 0x002000 PFIFO, 0x08b000 UNK08B000) tables for blocks not
+ * owned by GR or FB. Order follows the GK104 mmiotrace.
+ *
+ * The 0x040000 PSPOON descriptor is programmed separately from FIFO init,
+ * because its registers can only be accessed once the PBDMAs are enabled
+ * through 0x000204.
  */
 static const struct nvkm_therm_clkgate_init
 gk104_therm_clkgate_blcg_init_pmc_0[] = {
@@ -58,21 +62,12 @@ gk104_therm_clkgate_blcg_init_pfifo_0[] = {
 	{}
 };
 
-static const struct nvkm_therm_clkgate_init
-gk104_therm_clkgate_blcg_init_pspoon_0[] = {
-	{ 0x040130, 1, 0x0000c242 },
-	{ 0x042130, 1, 0x0000c242 },
-	{ 0x044130, 1, 0x0000c242 },
-	{}
-};
-
 static const struct nvkm_therm_clkgate_pack
 gk104_therm_clkgate_pack[] = {
 	{ gk104_therm_clkgate_blcg_init_pmc_0 },
 	{ gk104_therm_clkgate_blcg_init_unk08b000_0 },
 	{ gk104_therm_clkgate_blcg_init_pbus_0 },
 	{ gk104_therm_clkgate_blcg_init_pfifo_0 },
-	{ gk104_therm_clkgate_blcg_init_pspoon_0 },
 	{}
 };
 
@@ -102,6 +97,52 @@ gk104_clkgate_clear_pack(struct nvkm_device *dev,
 				nvkm_wr32(dev, addr, 0);
 		}
 	}
+}
+
+void
+gk104_clkgate_pspoon_enable(struct nvkm_therm *base, u32 mask)
+{
+	struct gk104_therm *therm;
+	struct nvkm_device *dev;
+	u32 bits = mask & 0x7;
+	int i;
+
+	if (!base || base->subdev.device->chipset != 0xe4 ||
+	    !base->clkgating_enabled || !bits)
+		return;
+
+	therm = gk104_therm(base);
+	dev = base->subdev.device;
+
+	for (i = 0; i < 3; i++) {
+		if (bits & BIT(i))
+			nvkm_wr32(dev, 0x040130 + i * 0x2000, 0x0000c242);
+	}
+	therm->pspoon_mask |= bits;
+}
+
+void
+gk104_clkgate_pspoon_disable(struct nvkm_therm *base)
+{
+	struct gk104_therm *therm;
+	struct nvkm_device *dev;
+	u32 bits;
+	int i;
+
+	if (!base || base->subdev.device->chipset != 0xe4)
+		return;
+
+	therm = gk104_therm(base);
+	dev = base->subdev.device;
+	bits = therm->pspoon_mask;
+	if (!bits)
+		return;
+
+	for (i = 0; i < 3; i++) {
+		if (bits & BIT(i))
+			nvkm_wr32(dev, 0x040130 + i * 0x2000, 0);
+	}
+	therm->pspoon_mask = 0;
 }
 
 void

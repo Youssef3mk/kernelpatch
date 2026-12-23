@@ -132,6 +132,9 @@ nvkm_fifo_fini(struct nvkm_engine *engine, enum nvkm_suspend_state suspend)
 	nvkm_runl_foreach(runl, fifo)
 		nvkm_runl_fini(runl);
 
+	if (fifo->func->fini)
+		fifo->func->fini(fifo);
+
 	return 0;
 }
 

@@ -33,6 +33,8 @@
 #include <subdev/mmu.h>
 #include <subdev/top.h>
 
+#include "../../subdev/therm/gk104.h"
+
 #include <nvif/class.h>
 #include <nvif/if900d.h>
 
@@ -752,7 +754,16 @@ gk104_fifo_init_pbdmas(struct nvkm_fifo *fifo, u32 mask)
 	struct nvkm_device *device = fifo->engine.subdev.device;
 
 	nvkm_wr32(device, 0x000204, mask);
+	gk104_clkgate_pspoon_enable(device->therm, mask);
 	nvkm_mask(device, 0x002a04, 0xbfffffff, 0xbfffffff);
+}
+
+static void
+gk104_fifo_fini(struct nvkm_fifo *fifo)
+{
+	struct nvkm_device *device = fifo->engine.subdev.device;
+
+	gk104_clkgate_pspoon_disable(device->therm);
 }
 
 void
@@ -826,6 +837,7 @@ gk104_fifo = {
 	.runq_nr = gf100_fifo_runq_nr,
 	.runl_ctor = gk104_fifo_runl_ctor,
 	.init = gk104_fifo_init,
+	.fini = gk104_fifo_fini,
 	.init_pbdmas = gk104_fifo_init_pbdmas,
 	.intr = gk104_fifo_intr,
 	.intr_mmu_fault_unit = gf100_fifo_intr_mmu_fault_unit,
