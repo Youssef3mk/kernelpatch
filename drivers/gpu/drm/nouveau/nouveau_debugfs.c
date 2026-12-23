@@ -33,7 +33,6 @@
 #include <drm/ttm/ttm_resource.h>
 #include <nvif/class.h>
 #include <nvif/if0001.h>
-#include <subdev/pmu.h>
 #include <subdev/volt.h>
 #include "nouveau_debugfs.h"
 #include "nouveau_drv.h"
@@ -421,105 +420,6 @@ static const struct file_operations nouveau_cstate_fops = {
 	.release = single_release,
 };
 
-static int
-nouveau_debugfs_elpg_get(struct seq_file *m, void *data)
-{
-	struct drm_device *drm = m->private;
-	struct nouveau_drm *nouveau = nouveau_drm(drm);
-	struct nvkm_device *device = nvxx_device(nouveau);
-	struct nvkm_pmu *pmu = device ? device->pmu : NULL;
-	u32 pmu_state = 0, hw_stat = 0;
-	int ret;
-
-	if (!pmu)
-		return -ENODEV;
-
-	ret = pm_runtime_get_sync(drm->dev);
-	if (ret < 0 && ret != -EACCES) {
-		pm_runtime_put_autosuspend(drm->dev);
-		return ret;
-	}
-
-	seq_printf(m, "supported: %d\n", pmu->elpg.supported);
-	seq_printf(m, "enabled: %d\n", pmu->elpg.enabled);
-	seq_printf(m, "initialized: %d\n", pmu->elpg.initialized);
-	seq_printf(m, "refcnt: %d\n", pmu->elpg.refcnt);
-
-	if (pmu->elpg.initialized) {
-		if (!nvkm_pmu_elpg_stat(pmu, &pmu_state, &hw_stat)) {
-			seq_printf(m, "pmu_allowed: %u\n", pmu_state & 1);
-			seq_printf(m, "pmu_gated: %u\n", (pmu_state >> 1) & 1);
-			seq_printf(m, "pmu_gate_cnt: %u\n", hw_stat);
-		}
-		seq_printf(m, "pg_stat0: 0x%08x\n", nvkm_rd32(device, 0x10aaa8));
-		seq_printf(m, "pg_idlefilth0: 0x%08x\n", nvkm_rd32(device, 0x10a6c0));
-		seq_printf(m, "pg_ppuidlefilth0: 0x%08x\n", nvkm_rd32(device, 0x10a6e8));
-		seq_printf(m, "pg_idle_cnt0: 0x%08x\n", nvkm_rd32(device, 0x10a710));
-		seq_printf(m, "counter3_gr_ce: 0x%08x\n", nvkm_rd32(device, 0x10a538));
-		seq_printf(m, "counter7_total: 0x%08x\n", nvkm_rd32(device, 0x10a578));
-	}
-
-	pm_runtime_mark_last_busy(drm->dev);
-	pm_runtime_put_autosuspend(drm->dev);
-	return 0;
-}
-
-static ssize_t
-nouveau_debugfs_elpg_set(struct file *file, const char __user *ubuf,
-			 size_t len, loff_t *offp)
-{
-	struct seq_file *m = file->private_data;
-	struct drm_device *drm = m->private;
-	struct nouveau_drm *nouveau = nouveau_drm(drm);
-	struct nvkm_device *device = nvxx_device(nouveau);
-	struct nvkm_pmu *pmu = device ? device->pmu : NULL;
-	char buf[32];
-	int ret;
-
-	if (!pmu || !pmu->elpg.initialized)
-		return -ENODEV;
-	if (len >= sizeof(buf))
-		return -EINVAL;
-	if (copy_from_user(buf, ubuf, len))
-		return -EFAULT;
-	buf[len] = '\0';
-
-	ret = pm_runtime_get_sync(drm->dev);
-	if (ret < 0 && ret != -EACCES) {
-		pm_runtime_put_autosuspend(drm->dev);
-		return ret;
-	}
-
-	if (!strncmp(buf, "allow", 5))
-		ret = nvkm_pmu_elpg_allow(pmu);
-	else if (!strncmp(buf, "disallow", 8))
-		ret = nvkm_pmu_elpg_disallow(pmu);
-	else if (!strncmp(buf, "gate", 4))
-		ret = nvkm_pmu_elpg_gate(pmu);
-	else if (!strncmp(buf, "ungate", 6))
-		ret = nvkm_pmu_elpg_ungate(pmu);
-	else
-		ret = -EINVAL;
-
-	pm_runtime_mark_last_busy(drm->dev);
-	pm_runtime_put_autosuspend(drm->dev);
-	return ret ? ret : len;
-}
-
-static int
-nouveau_debugfs_elpg_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, nouveau_debugfs_elpg_get, inode->i_private);
-}
-
-static const struct file_operations nouveau_elpg_fops = {
-	.owner = THIS_MODULE,
-	.open = nouveau_debugfs_elpg_open,
-	.read = seq_read,
-	.write = nouveau_debugfs_elpg_set,
-	.release = single_release,
-};
-
 static struct drm_info_list nouveau_debugfs_list[] = {
 	{ "vbios.rom",  nouveau_debugfs_vbios_image, 0, NULL },
 	{ "strap_peek", nouveau_debugfs_strap_peek, 0, NULL },
@@ -533,7 +433,6 @@ static const struct nouveau_debugfs_files {
 } nouveau_debugfs_files[] = {
 	{"pstate", &nouveau_pstate_fops},
 	{"cstate", &nouveau_cstate_fops},
-	{"elpg", &nouveau_elpg_fops},
 };
 
 void

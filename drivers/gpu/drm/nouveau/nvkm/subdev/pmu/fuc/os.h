@@ -10,7 +10,6 @@
 #define PROC_PERF 0x46524550
 #define PROC_I2C_ 0x5f433249
 #define PROC_TEST 0x54534554
-#define PROC_PG   0x5f5f4750
 
 /* KERN: message identifiers */
 #define KMSG_FIFO   0x00000000
@@ -50,15 +49,5 @@
 #define I2C__MSG_DATA0_WR08_SYNC 8:8
 #define I2C__MSG_DATA0_WR08_REG 0:7
 #define I2C__MSG_DATA1_WR08_VAL 0:7
-
-/* PG: message identifiers */
-#define PG_MSG_INIT     0
-#define PG_MSG_DISALLOW 1
-#define PG_MSG_ALLOW    2
-#define PG_MSG_STAT     3
-#define PG_MSG_GATE     4
-#define PG_MSG_UNGATE   5
-
-#define PG_ENG_GR       0
 
 #endif

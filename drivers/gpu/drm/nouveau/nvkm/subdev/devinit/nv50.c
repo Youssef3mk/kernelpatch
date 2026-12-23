@@ -137,7 +137,7 @@ nv50_devinit_init(struct nvkm_devinit *base)
 			nvbios_init(subdev, info.script[0],
 				init.outp = &outp;
 				init.or   = ffs(outp.or) - 1;
-				init.link = outp.sorconf.link;
+				init.link = outp.sorconf.link == 2;
 			);
 		}
 		i++;
