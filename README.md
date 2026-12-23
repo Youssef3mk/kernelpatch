@@ -61,7 +61,7 @@ Patch series: [Linux Kernel Nouveau Mailing List](https://lore.kernel.org/nouvea
 Includes:
 - Kernel-side video decoding fixes.
 
-## 4. Custom AI-Assisted Patches  0003_video_encode_blgc_slcg_gk104.patch  and free_flick.patch 
+## 4. Custom AI-Assisted Patches  
 
 In addition to the upstream and community patches, this project includes custom patches developed with AI assistance.
 
@@ -75,3 +75,5 @@ In addition to the upstream and community patches, this project includes custom 
 - `video_decode_percent` - `PVLD | PPDEC | PPPP` busy percentage.
 - `video_encode_percent` - `PVENC0` busy percentage.
 - `mem_info_vram_total`, `mem_info_vram_used`.
+- cstate  w/r    interface  /sys/kernel/debug/dri/<n>/cstate  you can chenge it by write cstate id ex : sudo echo 1    | sudo tee /sys/kernel/debug/dri/1/cstate tested on gk104 
+
