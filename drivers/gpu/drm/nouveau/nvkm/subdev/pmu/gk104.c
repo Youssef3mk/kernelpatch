@@ -25,6 +25,7 @@
 #define gf119_pmu_data gk104_pmu_data
 #include "priv.h"
 #include "fuc/gf119.fuc4.h"
+#include "fuc/gk104.fuc4.h"
 
 #include <core/option.h>
 #include <subdev/fuse.h>
@@ -103,6 +104,180 @@ gk104_pmu_pgob(struct nvkm_pmu *pmu, bool enable)
 	}
 }
 
+static int
+gk104_pmu_elpg_allow(struct nvkm_pmu *pmu)
+{
+	u32 reply[2];
+	int ret;
+
+	if (!pmu->elpg.bound) {
+		if (pmu->elpg.refcnt > 0)
+			pmu->elpg.refcnt--;
+		return -ENODEV;
+	}
+
+	if (pmu->elpg.refcnt == 0)
+		return 0;
+
+	if (pmu->elpg.refcnt > 1) {
+		pmu->elpg.refcnt--;
+		return 0;
+	}
+
+	ret = nvkm_pmu_send(pmu, reply, PROC_PG, PG_MSG_ALLOW, PG_ENG_GR, 0);
+	if (ret) {
+		nvkm_error(&pmu->subdev, "ELPG allow failed: %d\n", ret);
+		return ret;
+	}
+
+	pmu->elpg.refcnt = 0;
+	return 0;
+}
+
+static int
+gk104_pmu_elpg_disallow(struct nvkm_pmu *pmu)
+{
+	u32 reply[2];
+	int ret;
+
+	if (pmu->elpg.refcnt == 0) {
+		ret = nvkm_pmu_send(pmu, reply, PROC_PG, PG_MSG_DISALLOW,
+				    PG_ENG_GR, 0);
+		if (ret) {
+			nvkm_error(&pmu->subdev, "ELPG disallow failed: %d\n",
+				   ret);
+			return ret;
+		}
+		if ((int)reply[0]) {
+			nvkm_error(&pmu->subdev,
+				   "ELPG disallow ungate failed: %d\n",
+				   (int)reply[0]);
+			return -ETIMEDOUT;
+		}
+	}
+
+	pmu->elpg.refcnt++;
+	return 0;
+}
+
+static int
+gk104_pmu_elpg_stat(struct nvkm_pmu *pmu, u32 *pmu_state, u32 *hw_stat)
+{
+	u32 reply[2];
+	int ret;
+
+	ret = nvkm_pmu_send(pmu, reply, PROC_PG, PG_MSG_STAT, PG_ENG_GR, 0);
+	if (ret)
+		return ret;
+
+	if (pmu_state)
+		*pmu_state = reply[0];
+	if (hw_stat)
+		*hw_stat = reply[1];
+	return 0;
+}
+
+static int
+gk104_pmu_elpg_gate(struct nvkm_pmu *pmu)
+{
+	u32 reply[2];
+	int ret;
+
+	ret = nvkm_pmu_send(pmu, reply, PROC_PG, PG_MSG_GATE, PG_ENG_GR, 0);
+	if (ret)
+		return ret;
+
+	return (int)reply[0] ? -EBUSY : 0;
+}
+
+static int
+gk104_pmu_elpg_ungate(struct nvkm_pmu *pmu)
+{
+	u32 reply[2];
+	int ret;
+
+	ret = nvkm_pmu_send(pmu, reply, PROC_PG, PG_MSG_UNGATE, PG_ENG_GR, 0);
+	if (ret)
+		return ret;
+
+	return (int)reply[0] ? -ETIMEDOUT : 0;
+}
+
+static void
+gk104_pmu_elpg_init(struct nvkm_pmu *pmu)
+{
+	struct nvkm_device *device = pmu->subdev.device;
+	u32 reply[2];
+	int ret;
+
+	if (device->chipset != 0xe4)
+		return;
+
+	pmu->elpg.supported = true;
+	pmu->elpg.enabled = nvkm_boolopt(device->cfgopt, "NvPmElpg", false);
+	if (!pmu->elpg.enabled)
+		return;
+
+	/* Configure GR + CE idle counter (slot 6) and total cycle counter (slot 7) */
+	nvkm_wr32(device, 0x10a564, 0x00380001);
+	nvkm_wr32(device, 0x10a56c, 0x00000002);
+	nvkm_wr32(device, 0x10a57c, 0x00000003);
+
+	/* Program GK104 GR ELPG idle thresholds (70 ms idle, 1 s post-powerup) */
+	nvkm_wr32(device, 0x10a6c0, 0x015a11c0);
+	nvkm_wr32(device, 0x10a6e8, 0x134fd900);
+
+	ret = nvkm_pmu_send(pmu, reply, PROC_PG, PG_MSG_INIT, PG_ENG_GR, 0);
+	if (ret) {
+		nvkm_error(&pmu->subdev, "ELPG init failed: %d\n", ret);
+		return;
+	}
+
+	ret = nvkm_pmu_send(pmu, reply, PROC_PG, PG_MSG_DISALLOW, PG_ENG_GR, 0);
+	if (ret) {
+		nvkm_error(&pmu->subdev, "ELPG initial disallow failed: %d\n", ret);
+		return;
+	}
+
+	mutex_lock(&pmu->elpg.mutex);
+	pmu->elpg.refcnt = 0;
+	pmu->elpg.initialized = true;
+	mutex_unlock(&pmu->elpg.mutex);
+
+	nvkm_info(&pmu->subdev, "GK104 ELPG initialized\n");
+}
+
+static int
+gk104_pmu_init(struct nvkm_pmu *pmu)
+{
+	int ret;
+
+	ret = gt215_pmu_init(pmu);
+	if (ret)
+		return ret;
+
+	gk104_pmu_elpg_init(pmu);
+	return 0;
+}
+
+static void
+gk104_pmu_fini(struct nvkm_pmu *pmu)
+{
+	u32 reply[2];
+
+	mutex_lock(&pmu->elpg.mutex);
+	if (pmu->elpg.initialized) {
+		nvkm_pmu_send(pmu, reply, PROC_PG, PG_MSG_DISALLOW, PG_ENG_GR, 0);
+		pmu->elpg.initialized = false;
+		pmu->elpg.bound = false;
+		pmu->elpg.gr_fini = false;
+		pmu->elpg.refcnt = 0;
+	}
+	mutex_unlock(&pmu->elpg.mutex);
+
+	gt215_pmu_fini(pmu);
+}
+
 static const struct nvkm_pmu_func
 gk104_pmu = {
 	.flcn = &gt215_pmu_flcn,
@@ -120,9 +295,37 @@ gk104_pmu = {
 	.pgob = gk104_pmu_pgob,
 };
 
+static const struct nvkm_pmu_func
+gk104_elpg_pmu = {
+	.flcn = &gt215_pmu_flcn,
+	.code.data = gk104_elpg_pmu_code,
+	.code.size = sizeof(gk104_elpg_pmu_code),
+	.data.data = gk104_elpg_pmu_data,
+	.data.size = sizeof(gk104_elpg_pmu_data),
+	.enabled = gf100_pmu_enabled,
+	.reset = gf100_pmu_reset,
+	.init = gk104_pmu_init,
+	.fini = gk104_pmu_fini,
+	.intr = gt215_pmu_intr,
+	.send = gt215_pmu_send,
+	.recv = gt215_pmu_recv,
+	.pgob = gk104_pmu_pgob,
+	.elpg_allow = gk104_pmu_elpg_allow,
+	.elpg_disallow = gk104_pmu_elpg_disallow,
+	.elpg_stat = gk104_pmu_elpg_stat,
+	.elpg_gate = gk104_pmu_elpg_gate,
+	.elpg_ungate = gk104_pmu_elpg_ungate,
+};
+
 static const struct nvkm_pmu_fwif
 gk104_pmu_fwif[] = {
 	{ -1, gf100_pmu_nofw, &gk104_pmu },
+	{}
+};
+
+static const struct nvkm_pmu_fwif
+gk104_elpg_pmu_fwif[] = {
+	{ -1, gf100_pmu_nofw, &gk104_elpg_pmu },
 	{}
 };
 
@@ -130,5 +333,9 @@ int
 gk104_pmu_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst,
 	      struct nvkm_pmu **ppmu)
 {
+	if (device->chipset == 0xe4 &&
+	    nvkm_boolopt(device->cfgopt, "NvPmElpg", false))
+		return nvkm_pmu_new_(gk104_elpg_pmu_fwif, device, type, inst, ppmu);
+
 	return nvkm_pmu_new_(gk104_pmu_fwif, device, type, inst, ppmu);
 }

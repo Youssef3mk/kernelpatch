@@ -95,6 +95,10 @@ gk104_nvenc_fini(struct nvkm_engine *engine, enum nvkm_suspend_state suspend)
 	struct nvkm_device *device = subdev->device;
 	const u32 base = nvenc->addr;
 
+	/* Nothing to tear down if the engine was never initialised. */
+	if (!subdev->use.enabled)
+		return 0;
+
 	nvkm_mc_intr_mask(device, subdev->type, subdev->inst, false);
 	if (nvkm_mc_enabled(device, subdev->type, subdev->inst)) {
 		nvkm_mask(device, base + 0x048, 0x00000003, 0x00000000);
