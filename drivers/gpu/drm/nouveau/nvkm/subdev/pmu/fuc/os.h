@@ -16,6 +16,7 @@
 #define KMSG_FIFO   0x00000000
 #define KMSG_ALARM  0x00000001
 #define KMSG_PG     0x00000002
+#define KMSG_PG4    0x00000003
 
 /* MEMX: message identifiers */
 #define MEMX_MSG_INFO 0

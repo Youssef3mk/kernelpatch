@@ -231,6 +231,18 @@ intr:
 				mov $r13 KMSG_PG
 				call(send)
 		intr_subintr_skip_pg0:
+		and $r10 $r9 NV_PPWR_SUBINTR_PG4
+		bra z #intr_subintr_skip_pg4
+			mov $r10 0x0a90
+			iord $r12 I[$r10]
+			cmp b32 $r12 0
+			bra z #intr_subintr_skip_pg4
+				mov $r11 1
+				iowrs I[$r10] $r11
+				imm32($r14, PROC_PG)
+				mov $r13 KMSG_PG4
+				call(send)
+		intr_subintr_skip_pg4:
 #endif
 		nv_iowr(NV_PPWR_SUBINTR, $r9)
 
