@@ -180,6 +180,7 @@ gk104_pmu_elpg_stat(struct nvkm_pmu *pmu, u32 *pmu_state, u32 *hw_stat)
 static int
 gk104_pmu_elpg_gate(struct nvkm_pmu *pmu)
 {
+	struct nvkm_device *device = pmu->subdev.device;
 	u32 reply[2];
 	int ret;
 
@@ -187,7 +188,19 @@ gk104_pmu_elpg_gate(struct nvkm_pmu *pmu)
 	if (ret)
 		return ret;
 
-	return (int)reply[0] ? -EBUSY : 0;
+	if ((int)reply[0]) {
+		nvkm_warn(&pmu->subdev,
+			  "ELPG gate failed: stage=%d 0x10b30c=%08x 0x2640=%08x 0x2100=%08x 0x100=%08x 0x409800=%08x 0x100c80=%08x\n",
+			  (int)reply[0],
+			  nvkm_rd32(device, 0x10b30c),
+			  nvkm_rd32(device, 0x002640),
+			  nvkm_rd32(device, 0x002100),
+			  nvkm_rd32(device, 0x000100),
+			  nvkm_rd32(device, 0x409800),
+			  nvkm_rd32(device, 0x100c80));
+		return -EBUSY;
+	}
+	return 0;
 }
 
 static int
