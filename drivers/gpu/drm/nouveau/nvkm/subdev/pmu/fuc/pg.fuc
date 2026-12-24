@@ -1,0 +1,656 @@
+/*
+ * Copyright 2026
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a
+ * copy of this software and associated documentation files (the "Software"),
+ * to deal in the Software without restriction, including without limitation
+ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
+ * and/or sell copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+ * THE COPYRIGHT HOLDER(S) OR AUTHOR(S) BE LIABLE FOR ANY CLAIM, DAMAGES OR
+ * OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ * ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+#ifdef INCLUDE_PROC
+process(PROC_PG, #pg_init, #pg_recv)
+#endif
+
+/******************************************************************************
+ * PG data segment
+ *****************************************************************************/
+#ifdef INCLUDE_DATA
+pg_init_done: .b32 0
+pg_allowed:   .b32 0
+pg_gated:     .b32 0
+pg_gate_cnt:  .b32 0
+pg_auto:      .b32 0
+pg_idlefilth: .b32 0x015a11c0
+#endif
+
+/******************************************************************************
+ * PG code segment
+ *****************************************************************************/
+#ifdef INCLUDE_CODE
+#define NV_PPWR_PG_IDLEFILTH(i)       (4 * (i) + 0x06c0)
+#define NV_PPWR_PG_PMU_IDLEFILTH(i)   (4 * (i) + 0x06e8)
+#define NV_PPWR_PG_INTREN(i)          (4 * (i) + 0x0760)
+#define NV_PPWR_PG_PSW_CTRL                      0x0790
+#define NV_PPWR_PG_PSW_TRIG                      0x0794
+#define NV_PPWR_PMU_IDLE_MASK_SUPP(i) (8 * (i) + 0x09f0)
+#define NV_PPWR_PMU_IDLE_MASK1_SUPP(i)(8 * (i) + 0x09f4)
+#define NV_PPWR_PMU_IDLE_CTRL_SUPP(i) (8 * (i) + 0x0a30)
+#define NV_PPWR_PG_INTRSTAT(i)        (4 * (i) + 0x0a80)
+#define NV_PPWR_PG_STAT(i)            (4 * (i) + 0x0aa8)
+#define NV_PPWR_FIFO_HOLDOFF                     0x1290
+#define NV_PPWR_FIFO_HOLDOFF_STAT                0x130c
+
+#define PG_GR_HOLDOFF_MASK            0x00000001
+#define PG_PG0_INTREN_MASK            0x00011111
+
+// Wait for ($r14 & $r13) == $r12 (or != $r12 in pg_wait_ne) with timeout $r11 (ns)
+// Preserves $r13 mask across rd32(). Returns $r10 = 0 on match, -1 on timeout
+pg_wait:
+	push $r9
+	push $r8
+	nv_iord($r8, NV_PPWR_TIMER_LOW)
+	pg_wait_loop:
+		push $r13
+		nv_rd32($r10, $r14)
+		pop $r13
+		and $r10 $r13
+		cmp b32 $r10 $r12
+		bra e #pg_wait_ok
+		nv_iord($r9, NV_PPWR_TIMER_LOW)
+		sub b32 $r9 $r8
+		cmp b32 $r9 $r11
+		bra l #pg_wait_loop
+	pop $r8
+	pop $r9
+	mov $r10 -1
+	ret
+	pg_wait_ok:
+	pop $r8
+	pop $r9
+	mov $r10 0
+	ret
+
+// Wait for ($r14 & $r13) != $r12 with timeout $r11 (ns)
+// Returns $r10 = 0 on match, -1 on timeout
+pg_wait_ne:
+	push $r9
+	push $r8
+	nv_iord($r8, NV_PPWR_TIMER_LOW)
+	pg_wait_ne_loop:
+		push $r13
+		nv_rd32($r10, $r14)
+		pop $r13
+		and $r10 $r13
+		cmp b32 $r10 $r12
+		bra ne #pg_wait_ne_ok
+		nv_iord($r9, NV_PPWR_TIMER_LOW)
+		sub b32 $r9 $r8
+		cmp b32 $r9 $r11
+		bra l #pg_wait_ne_loop
+	pop $r8
+	pop $r9
+	mov $r10 -1
+	ret
+	pg_wait_ne_ok:
+	pop $r8
+	pop $r9
+	mov $r10 0
+	ret
+
+// Assert PFIFO holdoff for GR (bit 0) and verify PMC/PFIFO idle (NV390 0x9b6a/0x91e9/0x86d7)
+// Returns $r10 = 0 on success, -1 if busy/timeout
+pg_holdoff_assert:
+	push $r9
+	push $r8
+	mov $r14 NV_PPWR_FIFO_HOLDOFF
+	iord $r9 I[$r14]
+	or $r9 PG_GR_HOLDOFF_MASK
+	iowr I[$r14] $r9
+
+	// Wait up to 50us for holdoff status ack (0x130c & 1 == 0)
+	mov $r14 NV_PPWR_FIFO_HOLDOFF_STAT
+	nv_iord($r8, NV_PPWR_TIMER_LOW)
+	imm32($r11, 50000)
+	pg_holdoff_loop:
+		iord $r10 I[$r14]
+		and $r10 PG_GR_HOLDOFF_MASK
+		cmp b32 $r10 0
+		bra e #pg_holdoff_check_fifo
+		nv_iord($r9, NV_PPWR_TIMER_LOW)
+		sub b32 $r9 $r8
+		cmp b32 $r9 $r11
+		bra l #pg_holdoff_loop
+	// Timed out waiting for holdoff ack
+	bra #pg_holdoff_busy
+
+	pg_holdoff_check_fifo:
+	// Check PMC GR/FIFO pending interrupts (NV390 0x91e9): 0x000100 & 0x1080, 0x000104 & 0x1000
+	imm32($r14, 0x000100)
+	call(rd32)
+	imm32($r12, 0x00001080)
+	and $r9 $r13 $r12
+	cmp b32 $r9 0
+	bra ne #pg_holdoff_busy
+
+	imm32($r14, 0x000104)
+	call(rd32)
+	imm32($r12, 0x00001000)
+	and $r9 $r13 $r12
+	cmp b32 $r9 0
+	bra ne #pg_holdoff_busy
+
+	// Check enabled PFIFO pending interrupts (NV390 0x86d7: 0x002100 & 0x002530)
+	imm32($r14, 0x002100)
+	call(rd32)
+	push $r13
+	imm32($r14, 0x002530)
+	call(rd32)
+	pop $r9
+	and $r9 $r13
+	cmp b32 $r9 0
+	bra ne #pg_holdoff_busy
+
+	// Verify PFIFO GR engine status (0x002640): bit 31 (busy) and bit 15 (ctxsw)
+	imm32($r14, 0x002640)
+	call(rd32)
+	imm32($r12, 0x80008000)
+	and $r13 $r12
+	cmp b32 $r13 0
+	bra ne #pg_holdoff_busy
+
+	pop $r8
+	pop $r9
+	mov $r10 0
+	ret
+
+	pg_holdoff_busy:
+	// Release holdoff on failure
+	mov $r14 NV_PPWR_FIFO_HOLDOFF
+	iord $r9 I[$r14]
+	imm32($r12, ~PG_GR_HOLDOFF_MASK)
+	and $r9 $r12
+	iowrs I[$r14] $r9
+	pop $r8
+	pop $r9
+	mov $r10 -1
+	ret
+
+// Release PFIFO holdoff for GR
+pg_holdoff_release:
+	mov $r14 NV_PPWR_FIFO_HOLDOFF
+	iord $r9 I[$r14]
+	imm32($r12, ~PG_GR_HOLDOFF_MASK)
+	and $r9 $r12
+	iowrs I[$r14] $r9
+	ret
+
+#ifdef PG_HW_POWER_PROVEN
+// Hardware PG power-switch/clamp pulse (0x10a790 / 0x10a794)
+pg_psw_pulse:
+	mov $r12 NV_PPWR_PG_PSW_CTRL
+	iord $r12 I[$r12]
+	mov $r11 NV_PPWR_PG_PSW_TRIG
+	iord $r13 I[$r11]
+	or $r13 1
+	iowr I[$r11] $r13
+	imm32($r14, ~1)
+	and $r13 $r14
+	iowr I[$r11] $r13
+	iord $r9 I[$r11]
+	mov $r9 NV_PPWR_PG_PSW_CTRL
+	iowr I[$r9] $r12
+	ret
+
+// Control PG power-switch/clamp ($r11: 0 = disable, 1 = enable)
+pg_psw_ctrl:
+	mov $r14 NV_PPWR_PG_PSW_CTRL
+	iord $r13 I[$r14]
+	cmp b8 $r11 0
+	bra e #pg_psw_ctrl_clr
+		or $r13 1
+		bra #pg_psw_ctrl_wr
+	pg_psw_ctrl_clr:
+		imm32($r12, ~1)
+		and $r13 $r12
+	pg_psw_ctrl_wr:
+	iowr I[$r14] $r13
+	ret
+#endif
+
+// Configure and arm/disarm autonomous HW PG controller ($r11: 1 = arm, 0 = disarm)
+pg_hw_arm:
+#ifdef PG_HW_POWER_PROVEN
+	cmp b32 $r11 0
+	bra e #pg_hw_disarm
+		mov $r14 NV_PPWR_PG_INTRSTAT(0)
+		iord $r13 I[$r14]
+		cmp b32 $r13 0
+		bra e #pg_hw_arm_cfg
+		iowrs I[$r14] $r13
+		pg_hw_arm_cfg:
+		mov $r14 NV_PPWR_PG_IDLEFILTH(0)
+		ld(b32, $r13, #pg_idlefilth)
+		iowr I[$r14] $r13
+		mov $r14 NV_PPWR_PG_PMU_IDLEFILTH(0)
+		imm32($r13, 0x134fd900)
+		iowr I[$r14] $r13
+		mov $r14 NV_PPWR_PMU_IDLE_MASK_SUPP(0)
+		imm32($r13, 0x0020000f)
+		iowr I[$r14] $r13
+		mov $r14 NV_PPWR_PMU_IDLE_MASK1_SUPP(0)
+		imm32($r13, 0x00001020)
+		iowr I[$r14] $r13
+		mov $r14 NV_PPWR_PMU_IDLE_CTRL_SUPP(0)
+		mov $r13 1
+		iowr I[$r14] $r13
+		mov $r14 NV_PPWR_PG_INTREN(0)
+		imm32($r13, PG_PG0_INTREN_MASK)
+		iowr I[$r14] $r13
+		mov $r9 1
+		st(b32, #pg_auto, $r9)
+		ret
+	pg_hw_disarm:
+		mov $r14 NV_PPWR_PG_INTREN(0)
+		iowr I[$r14] $r0
+		mov $r14 NV_PPWR_PMU_IDLE_CTRL_SUPP(0)
+		iowr I[$r14] $r0
+		mov $r14 NV_PPWR_PG_INTRSTAT(0)
+		iord $r13 I[$r14]
+		cmp b32 $r13 0
+		bra e #pg_hw_disarm_done
+		iowrs I[$r14] $r13
+		pg_hw_disarm_done:
+		clear b32 $r9
+		st(b32, #pg_auto, $r9)
+		ret
+#else
+	// H9 blocking guard: keep automatic HW PG disabled until sequence is proven
+	clear b32 $r9
+	st(b32, #pg_auto, $r9)
+	ret
+#endif
+
+// Push FECS ELPG method ($r10 = method: 0x33 save, 0x34 restore)
+// Returns $r10 = 0 on success, -1 on timeout
+pg_fecs_method:
+	push $r10
+	imm32($r14, 0x409800)
+	mov b32 $r13 $r0
+	call(wr32)
+	imm32($r14, 0x409500)
+	mov $r13 1
+	call(wr32)
+	imm32($r14, 0x409504)
+	pop $r13
+	call(wr32)
+	imm32($r14, 0x409800)
+	mov $r13 1
+	mov $r12 1
+	imm32($r11, 4000000)
+	call(pg_wait)
+	ret
+
+// Gate GR (Holdoff + PFIFO idle -> FECS save 0x33 -> RED_SWITCH off -> FB/L2 flush)
+pg_gr_gate:
+	ld(b32, $r9, #pg_gated)
+	cmp b32 $r9 0
+	bra ne #pg_gr_gate_done
+
+	// 1. Assert PFIFO holdoff and verify PMC/PFIFO idle
+	call(pg_holdoff_assert)
+	cmp b32 $r10 0
+	bra ne #pg_gr_gate_fail
+
+	// 2. FECS ELPG context save (method 0x33) before disabling RED_SWITCH
+	mov $r10 0x33
+	call(pg_fecs_method)
+	cmp b32 $r10 0
+	bra ne #pg_gr_gate_rel_holdoff
+
+	// 3. Disable RED_SWITCH
+	imm32($r14, 0x408a10)
+	call(rd32)
+	imm32($r12, ~0x440)
+	and $r13 $r12
+	call(wr32)
+
+	imm32($r14, 0x409614)
+	call(rd32)
+	imm32($r12, ~0x550)
+	and $r13 $r12
+	call(wr32)
+
+	imm32($r14, 0x41a614)
+	call(rd32)
+	imm32($r12, ~0xa20)
+	and $r13 $r12
+	call(wr32)
+
+	imm32($r14, 0x409614)
+	call(rd32)
+
+	// 4. Flush FB / L2 sysmem
+	imm32($r14, 0x100c80)
+	imm32($r13, 0x00ff0000)
+	mov b32 $r12 $r0
+	imm32($r11, 300000)
+	call(pg_wait_ne)
+	cmp b32 $r10 0
+	bra ne #pg_gr_gate_err
+
+	imm32($r14, 0x100cac)
+	mov $r13 1
+	call(wr32)
+	imm32($r14, 0x100cb0)
+	imm32($r13, 0x80000000)
+	call(wr32)
+
+	imm32($r14, 0x100c80)
+	imm32($r13, 0x00008000)
+	imm32($r12, 0x00008000)
+	imm32($r11, 300000)
+	call(pg_wait)
+	cmp b32 $r10 0
+	bra ne #pg_gr_gate_err
+
+#ifdef PG_HW_POWER_PROVEN
+	// 5. Hardware clamp / power-switch pulse
+	call(pg_psw_pulse)
+	mov $r11 1
+	call(pg_psw_ctrl)
+#endif
+
+	mov $r9 1
+	st(b32, #pg_gated, $r9)
+	ld(b32, $r9, #pg_gate_cnt)
+	add b32 $r9 1
+	st(b32, #pg_gate_cnt, $r9)
+	pg_gr_gate_done:
+	mov $r10 0
+	ret
+
+	pg_gr_gate_err:
+	// Re-enable RED_SWITCH on flush failure
+	imm32($r14, 0x409614)
+	call(rd32)
+	or $r13 0x550
+	call(wr32)
+	imm32($r14, 0x41a614)
+	call(rd32)
+	imm32($r12, 0xa20)
+	or $r13 $r12
+	call(wr32)
+	imm32($r14, 0x408a10)
+	call(rd32)
+	or $r13 0x440
+	call(wr32)
+	pg_gr_gate_rel_holdoff:
+	call(pg_holdoff_release)
+	pg_gr_gate_fail:
+	mov $r10 -1
+	ret
+
+// Ungate GR (RED_SWITCH on -> 0x409b00 -> FECS restore 0x34 -> 0x419cc0 -> release holdoff)
+pg_gr_ungate:
+	ld(b32, $r9, #pg_gated)
+	cmp b32 $r9 0
+	bra e #pg_gr_ungate_done
+
+#ifdef PG_HW_POWER_PROVEN
+	// 1. Hardware unclamp / power-on
+	mov $r11 0
+	call(pg_psw_ctrl)
+
+	// 2. Toggle 0x000200 bit 27 (BLG), re-reading 0x000200 after wr32
+	imm32($r14, 0x000200)
+	call(rd32)
+	imm32($r12, ~0x08000000)
+	and $r13 $r12
+	call(wr32)
+	imm32($r14, 0x000200)
+	call(rd32)
+	imm32($r12, 0x08000000)
+	or $r13 $r12
+	call(wr32)
+#endif
+
+	// 3. Enable RED_SWITCH
+	imm32($r14, 0x409614)
+	call(rd32)
+	or $r13 0x550
+	call(wr32)
+
+	imm32($r14, 0x41a614)
+	call(rd32)
+	imm32($r12, 0xa20)
+	or $r13 $r12
+	call(wr32)
+
+	imm32($r14, 0x408a10)
+	call(rd32)
+	or $r13 0x440
+	call(wr32)
+	call(rd32)
+
+	// 4. Clear 0x409b00 bit 31
+	imm32($r14, 0x409b00)
+	call(rd32)
+	imm32($r12, ~0x80000000)
+	and $r13 $r12
+	call(wr32)
+
+	// 5. FECS ELPG context restore (method 0x34)
+	mov $r10 0x34
+	call(pg_fecs_method)
+	cmp b32 $r10 0
+	bra ne #pg_gr_ungate_err
+
+	// 6. Trigger 0x419cc0 bit 3 and wait for self-clear (NV390 0x8b67)
+	imm32($r14, 0x419cc0)
+	call(rd32)
+	or $r13 0x8
+	call(wr32)
+	imm32($r14, 0x419cc0)
+	mov $r13 0x8
+	mov b32 $r12 $r0
+	imm32($r11, 300000)
+	call(pg_wait)
+
+	// 7. Release PFIFO holdoff
+	call(pg_holdoff_release)
+
+	clear b32 $r9
+	st(b32, #pg_gated, $r9)
+	pg_gr_ungate_done:
+	mov $r10 0
+	ret
+
+	pg_gr_ungate_err:
+	// H5: keep PFIFO holdoff asserted and pg_gated=1 if FECS restore fails
+	mov $r10 -1
+	ret
+
+// $r15 - current (pg)
+// $r14 - sender process name
+// $r13 - message
+// $r12 - data0
+// $r11 - data1
+// $r0  - zero
+pg_recv:
+#ifdef PG_HW_POWER_PROVEN
+	imm32($r9, PROC_KERN)
+	cmp b32 $r14 $r9
+	bra e #pg_recv_kern
+#endif
+	cmp b32 $r13 PG_MSG_INIT
+	bra e #pg_cmd_init
+	cmp b32 $r13 PG_MSG_DISALLOW
+	bra e #pg_cmd_disallow
+	cmp b32 $r13 PG_MSG_ALLOW
+	bra e #pg_cmd_allow
+	cmp b32 $r13 PG_MSG_STAT
+	bra e #pg_cmd_stat
+	cmp b32 $r13 PG_MSG_GATE
+	bra e #pg_cmd_gate
+	cmp b32 $r13 PG_MSG_UNGATE
+	bra e #pg_cmd_ungate
+	ret
+
+#ifdef PG_HW_POWER_PROVEN
+pg_recv_kern:
+	cmp b32 $r13 KMSG_PG
+	bra ne #pg_recv_kern_done
+	// $r12 holds NV_PPWR_PG_INTRSTAT(0). Handle wake events first.
+	imm32($r9, 0x11100)
+	and $r9 $r12
+	bra z #pg_kern_check_done
+		and $r13 $r12 0x10
+		or $r9 $r13
+		push $r9
+		call(pg_gr_ungate)
+		pop $r9
+		mov $r14 NV_PPWR_PG_INTRSTAT(0)
+		iowrs I[$r14] $r9
+		ld(b32, $r9, #pg_allowed)
+		cmp b32 $r9 0
+		bra e #pg_recv_kern_done
+		mov $r14 NV_PPWR_PMU_IDLE_CTRL_SUPP(0)
+		mov $r13 1
+		iowr I[$r14] $r13
+		ret
+	pg_kern_check_done:
+	and $r9 $r12 0x10
+	bra z #pg_recv_kern_done
+		ld(b32, $r9, #pg_allowed)
+		cmp b32 $r9 0
+		bra e #pg_kern_done_ack
+		call(pg_gr_gate)
+		cmp b32 $r10 0
+		bra ne #pg_kern_done_rearm
+		pg_kern_done_ack:
+		mov $r14 NV_PPWR_PG_INTRSTAT(0)
+		mov $r9 0x10
+		iowrs I[$r14] $r9
+		ret
+		pg_kern_done_rearm:
+		mov $r14 NV_PPWR_PG_INTRSTAT(0)
+		mov $r9 0x10
+		iowrs I[$r14] $r9
+		mov $r14 NV_PPWR_PMU_IDLE_CTRL_SUPP(0)
+		mov $r13 1
+		iowr I[$r14] $r13
+	pg_recv_kern_done:
+	ret
+#endif
+
+pg_cmd_init:
+	push $r14
+	push $r13
+	mov $r11 0
+	call(pg_hw_arm)
+	mov $r1 1
+	st(b32, #pg_init_done, $r1)
+	clear b32 $r9
+	st(b32, #pg_allowed, $r9)
+	st(b32, #pg_gated, $r9)
+	st(b32, #pg_gate_cnt, $r9)
+	pop $r13
+	pop $r14
+	mov b32 $r12 $r0
+	mov b32 $r11 $r0
+	call(send)
+	ret
+
+pg_cmd_disallow:
+	push $r14
+	push $r13
+	mov $r11 0
+	call(pg_hw_arm)
+	call(pg_gr_ungate)
+	mov b32 $r12 $r10
+	pop $r13
+	pop $r14
+	clear b32 $r9
+	st(b32, #pg_allowed, $r9)
+	mov b32 $r11 $r0
+	call(send)
+	ret
+
+pg_cmd_allow:
+	push $r14
+	push $r13
+	mov $r1 1
+	st(b32, #pg_allowed, $r1)
+	mov $r11 1
+	call(pg_hw_arm)
+	pop $r13
+	pop $r14
+	mov $r12 1
+	mov b32 $r11 $r0
+	call(send)
+	ret
+
+pg_cmd_stat:
+	ld(b32, $r12, #pg_allowed)
+	ld(b32, $r9, #pg_gated)
+	shl b32 $r9 1
+	or $r12 $r9
+	ld(b32, $r11, #pg_gate_cnt)
+	call(send)
+	ret
+
+pg_cmd_gate:
+	push $r14
+	push $r13
+	ld(b32, $r9, #pg_allowed)
+	cmp b32 $r9 0
+	bra e #pg_cmd_gate_disallowed
+	call(pg_gr_gate)
+	mov b32 $r12 $r10
+	bra #pg_cmd_gate_reply
+	pg_cmd_gate_disallowed:
+	mov $r12 -2
+	pg_cmd_gate_reply:
+	pop $r13
+	pop $r14
+	ld(b32, $r11, #pg_gate_cnt)
+	call(send)
+	ret
+
+pg_cmd_ungate:
+	push $r14
+	push $r13
+	call(pg_gr_ungate)
+	mov b32 $r12 $r10
+	pop $r13
+	pop $r14
+	ld(b32, $r11, #pg_gate_cnt)
+	call(send)
+	ret
+
+// $r15 - current (pg)
+// $r0  - zero
+pg_init:
+	clear b32 $r9
+	st(b32, #pg_init_done, $r9)
+	st(b32, #pg_allowed, $r9)
+	st(b32, #pg_gated, $r9)
+	st(b32, #pg_gate_cnt, $r9)
+	st(b32, #pg_auto, $r9)
+	imm32($r9, 0x015a11c0)
+	st(b32, #pg_idlefilth, $r9)
+	ret
+#endif
