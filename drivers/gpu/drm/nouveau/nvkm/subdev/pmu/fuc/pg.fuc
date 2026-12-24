@@ -120,14 +120,14 @@ pg_holdoff_assert:
 	or $r9 PG_GR_HOLDOFF_MASK
 	iowr I[$r14] $r9
 
-	// Wait up to 50us for holdoff status ack (0x130c & 1 == 0)
+	// Wait up to 500us for holdoff status ack (0x130c & 1 == 1, NV390 0x9b86)
 	mov $r14 NV_PPWR_FIFO_HOLDOFF_STAT
 	nv_iord($r8, NV_PPWR_TIMER_LOW)
-	imm32($r11, 50000)
+	imm32($r11, 500000)
 	pg_holdoff_loop:
 		iord $r10 I[$r14]
 		and $r10 PG_GR_HOLDOFF_MASK
-		cmp b32 $r10 0
+		cmp b32 $r10 PG_GR_HOLDOFF_MASK
 		bra e #pg_holdoff_check_fifo
 		nv_iord($r9, NV_PPWR_TIMER_LOW)
 		sub b32 $r9 $r8
