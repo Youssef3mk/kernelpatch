@@ -449,6 +449,10 @@ nouveau_debugfs_elpg_get(struct seq_file *m, void *data)
 		if (!nvkm_pmu_elpg_stat(pmu, &pmu_state, &hw_stat)) {
 			seq_printf(m, "pmu_allowed: %u\n", pmu_state & 1);
 			seq_printf(m, "pmu_gated: %u\n", (pmu_state >> 1) & 1);
+			seq_printf(m, "pmu_hw_gated: %u\n", (pmu_state >> 2) & 1);
+			seq_printf(m, "pmu_ms_allowed: %u\n", (pmu_state >> 3) & 1);
+			seq_printf(m, "pmu_ms_gated: %u\n", (pmu_state >> 4) & 1);
+			seq_printf(m, "pmu_abort_cnt: %u\n", pmu_state >> 8);
 			seq_printf(m, "pmu_gate_cnt: %u\n", hw_stat);
 		}
 		seq_printf(m, "pg_stat0: 0x%08x\n", nvkm_rd32(device, 0x10aaa8));

@@ -36,7 +36,8 @@ pg_auto:      .b32 0
 pg_hw_gated:  .b32 0
 pg_ms_allowed:.b32 0
 pg_ms_gated:  .b32 0
-pg_idlefilth: .b32 0x015a11c0
+pg_abort_cnt: .b32 0
+pg_idlefilth: .b32 0x00040000
 #endif
 
 /******************************************************************************
@@ -331,7 +332,7 @@ pg_hw_arm:
 		ld(b32, $r13, #pg_idlefilth)
 		iowr I[$r14] $r13
 		mov $r14 NV_PPWR_PG_PMU_IDLEFILTH(0)
-		imm32($r13, 0x134fd900)
+		imm32($r13, 0x00080000)
 		iowr I[$r14] $r13
 		mov $r14 NV_PPWR_PMU_IDLE_MASK_SUPP(0)
 		imm32($r13, 0x0020000f)
@@ -394,7 +395,7 @@ pg_ms_arm:
 		imm32($r13, 0x00007e90)
 		iowr I[$r14] $r13
 		mov $r14 NV_PPWR_PG_PMU_IDLEFILTH(4)
-		imm32($r13, 0x134fd900)
+		imm32($r13, 0x00080000)
 		iowr I[$r14] $r13
 		mov $r14 NV_PPWR_PMU_IDLE_MASK_SUPP(4)
 		imm32($r13, 0x0038000f)
@@ -762,6 +763,9 @@ pg_recv_kern:
 		iowrs I[$r14] $r9
 		ret
 		pg_kern_done_abort:
+		ld(b32, $r9, #pg_abort_cnt)
+		add b32 $r9 1
+		st(b32, #pg_abort_cnt, $r9)
 		call(pg_psw_pulse)
 		mov $r14 NV_PPWR_PG_INTRSTAT(0)
 		mov $r9 0x10
@@ -892,6 +896,18 @@ pg_cmd_stat:
 	ld(b32, $r9, #pg_gated)
 	shl b32 $r9 1
 	or $r12 $r9
+	ld(b32, $r9, #pg_hw_gated)
+	shl b32 $r9 2
+	or $r12 $r9
+	ld(b32, $r9, #pg_ms_allowed)
+	shl b32 $r9 3
+	or $r12 $r9
+	ld(b32, $r9, #pg_ms_gated)
+	shl b32 $r9 4
+	or $r12 $r9
+	ld(b32, $r9, #pg_abort_cnt)
+	shl b32 $r9 8
+	or $r12 $r9
 	ld(b32, $r11, #pg_gate_cnt)
 	call(send)
 	ret
@@ -935,9 +951,10 @@ pg_init:
 	st(b32, #pg_hw_gated, $r9)
 	st(b32, #pg_ms_allowed, $r9)
 	st(b32, #pg_ms_gated, $r9)
+	st(b32, #pg_abort_cnt, $r9)
 	st(b32, #pg_gate_cnt, $r9)
 	st(b32, #pg_auto, $r9)
-	imm32($r9, 0x015a11c0)
+	imm32($r9, 0x00040000)
 	st(b32, #pg_idlefilth, $r9)
 	ret
 #endif

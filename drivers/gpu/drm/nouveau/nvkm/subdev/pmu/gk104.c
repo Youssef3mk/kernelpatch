@@ -236,9 +236,9 @@ gk104_pmu_elpg_init(struct nvkm_pmu *pmu)
 	nvkm_wr32(device, 0x10a56c, 0x00000002);
 	nvkm_wr32(device, 0x10a57c, 0x00000003);
 
-	/* Program GK104 GR ELPG idle thresholds (70 ms idle, 1 s post-powerup) */
-	nvkm_wr32(device, 0x10a6c0, 0x015a11c0);
-	nvkm_wr32(device, 0x10a6e8, 0x134fd900);
+	/* Program GK104 GR ELPG idle thresholds (~800 us idle, ~1.6 ms post-powerup) */
+	nvkm_wr32(device, 0x10a6c0, 0x00040000);
+	nvkm_wr32(device, 0x10a6e8, 0x00080000);
 
 	ret = nvkm_pmu_send(pmu, reply, PROC_PG, PG_MSG_INIT, PG_ENG_GR, 0);
 	if (ret) {
