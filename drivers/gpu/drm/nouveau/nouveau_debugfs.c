@@ -463,6 +463,10 @@ nouveau_debugfs_elpg_get(struct seq_file *m, void *data)
 			   nvkm_rd32(device, 0x10a9f0),
 			   nvkm_rd32(device, 0x10a9f4));
 		seq_printf(m, "idle_ctrl_supp0: 0x%08x\n", nvkm_rd32(device, 0x10aa30));
+		seq_printf(m, "pgraph_status: 0x%08x\n", nvkm_rd32(device, 0x400700));
+		seq_printf(m, "fecs_idle: 0x%08x gpccs_idle: 0x%08x\n",
+			   nvkm_rd32(device, 0x40910c),
+			   nvkm_rd32(device, 0x41a10c));
 		seq_printf(m, "pg_stat4: 0x%08x\n", nvkm_rd32(device, 0x10aab8));
 		seq_printf(m, "pg_idlefilth4: 0x%08x\n", nvkm_rd32(device, 0x10a6d0));
 		seq_printf(m, "counter6_gr_ce: 0x%08x\n", nvkm_rd32(device, 0x10a568));
