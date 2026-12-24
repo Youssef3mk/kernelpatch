@@ -455,6 +455,14 @@ nouveau_debugfs_elpg_get(struct seq_file *m, void *data)
 		seq_printf(m, "pg_idlefilth0: 0x%08x\n", nvkm_rd32(device, 0x10a6c0));
 		seq_printf(m, "pg_ppuidlefilth0: 0x%08x\n", nvkm_rd32(device, 0x10a6e8));
 		seq_printf(m, "pg_idle_cnt0: 0x%08x\n", nvkm_rd32(device, 0x10a710));
+		seq_printf(m, "pg_intren0: 0x%08x\n", nvkm_rd32(device, 0x10a760));
+		seq_printf(m, "pg_intrstat0: 0x%08x\n", nvkm_rd32(device, 0x10aa80));
+		seq_printf(m, "pg_psw_ctrl: 0x%08x\n", nvkm_rd32(device, 0x10a790));
+		seq_printf(m, "idle_status0: 0x%08x\n", nvkm_rd32(device, 0x10a500));
+		seq_printf(m, "idle_mask_supp0: 0x%08x 0x%08x\n",
+			   nvkm_rd32(device, 0x10a9f0),
+			   nvkm_rd32(device, 0x10a9f4));
+		seq_printf(m, "idle_ctrl_supp0: 0x%08x\n", nvkm_rd32(device, 0x10aa30));
 		seq_printf(m, "pg_stat4: 0x%08x\n", nvkm_rd32(device, 0x10aab8));
 		seq_printf(m, "pg_idlefilth4: 0x%08x\n", nvkm_rd32(device, 0x10a6d0));
 		seq_printf(m, "counter6_gr_ce: 0x%08x\n", nvkm_rd32(device, 0x10a568));
