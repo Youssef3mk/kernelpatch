@@ -135,8 +135,8 @@ static uint32_t gk104_elpg_pmu_data[] = {
 	0x00000000,
 	0x00000000,
 	0x5f5f4750,
-	0x00001600,
-	0x0000122b,
+	0x0000161c,
+	0x00001247,
 	0x00000000,
 	0x00000000,
 	0x00000000,
@@ -157,8 +157,8 @@ static uint32_t gk104_elpg_pmu_data[] = {
 	0x00000000,
 	0x00000000,
 	0x454c4449,
-	0x00001685,
-	0x00001683,
+	0x000016a1,
+	0x0000169f,
 	0x00000000,
 	0x00000000,
 	0x00000000,
@@ -1935,68 +1935,75 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0xf800e0d0,
 /* 0x0db1: pg_hw_arm */
 	0x00b6b000,
-	0x00810bf5,
+	0x008f0bf5,
 	0x0a80e7f1,
 	0xb000edcf,
 	0x0bf400d6,
 	0x00edd106,
 /* 0x0dc8: pg_hw_arm_cfg */
-	0x06c0e7f1,
-	0x0c4807f1,
-	0x980003f0,
-	0x04bd000d,
+	0x0ad0e7f1,
+	0xf100e0d0,
+	0xd00af8e7,
+	0xe7f100e0,
+	0x07f106c0,
+	0x03f00c48,
+	0x000d9800,
+	0xedd004bd,
+	0xe8e7f100,
+	0x00d7f106,
+	0x08d3f000,
 	0xf100edd0,
-	0xf106e8e7,
-	0xf00000d7,
-	0xedd008d3,
-	0xf0e7f100,
-	0x0fd7f109,
-	0x20d3f000,
+	0xf109f0e7,
+	0xf0000fd7,
+	0xedd020d3,
+	0xf4e7f100,
+	0x20d7f109,
+	0x00d3f010,
 	0xf100edd0,
-	0xf109f4e7,
-	0xf01020d7,
-	0xedd000d3,
-	0x30e7f100,
-	0x01d7f00a,
-	0xf100edd0,
-	0xf10760e7,
-	0xf01111d7,
-	0xedd001d3,
-	0x01b7f000,
-	0x0ccf21f5,
-	0xf10197f0,
+	0xf00a30e7,
+	0xedd001d7,
+	0x60e7f100,
+	0x11d7f107,
+	0x01d3f011,
+	0xf000edd0,
+	0x21f501b7,
+	0x97f00ccf,
+	0x3407f101,
+	0x0003f00c,
+	0xbd000980,
+/* 0x0e43: pg_hw_disarm */
+	0xf100f804,
+	0xd00760e7,
+	0xe7f100e0,
+	0xe0d00a30,
+	0x80e7f100,
+	0x00edcf0a,
+	0xf410d4f0,
+	0x21f5070b,
+/* 0x0e62: pg_hw_disarm_ctrl */
+	0xb7f00ca1,
+	0xcf21f500,
+	0x80e7f10c,
+	0x00edcf0a,
+	0xf400d6b0,
+	0xedd1060b,
+/* 0x0e79: pg_hw_disarm_done */
+	0xf194bd00,
 	0xf00c3407,
 	0x09800003,
 	0xf804bd00,
-/* 0x0e35: pg_hw_disarm */
-	0x60e7f100,
-	0x00e0d007,
-	0x0a30e7f1,
+/* 0x0e89: pg_ms_arm */
+	0x00b6b000,
+	0x00900bf5,
+	0x0a90e7f1,
+	0xb000edcf,
+	0x0bf400d6,
+	0x00edd106,
+/* 0x0ea0: pg_ms_arm_cfg */
+	0x0ae0e7f1,
 	0xf100e0d0,
-	0xcf0a80e7,
-	0xd4f000ed,
-	0x070bf410,
-	0x0ca121f5,
-/* 0x0e54: pg_hw_disarm_ctrl */
-	0xf500b7f0,
-	0xf10ccf21,
-	0xcf0a80e7,
-	0xd6b000ed,
-	0x060bf400,
-/* 0x0e6b: pg_hw_disarm_done */
-	0xbd00edd1,
-	0x3407f194,
-	0x0003f00c,
-	0xbd000980,
-/* 0x0e7b: pg_ms_arm */
-	0xb000f804,
-	0x0bf500b6,
-	0xe7f10082,
-	0xedcf0a90,
-	0x00d6b000,
-	0xd1060bf4,
-/* 0x0e92: pg_ms_arm_cfg */
-	0xe7f100ed,
+	0xd00b08e7,
+	0xe7f100e0,
 	0xd7f106d0,
 	0xd3f07e90,
 	0x00edd000,
@@ -2024,7 +2031,7 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0x03f00c3c,
 	0x00098000,
 	0x00f804bd,
-/* 0x0f00: pg_ms_disarm */
+/* 0x0f1c: pg_ms_disarm */
 	0x0c4007f1,
 	0x980003f0,
 	0x04bd0009,
@@ -2043,7 +2050,7 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0x4007f194,
 	0x0003f00c,
 	0xbd000980,
-/* 0x0f49: pg_ms_disarm_hw */
+/* 0x0f65: pg_ms_disarm_hw */
 	0x70e7f104,
 	0x00e0d007,
 	0x0a50e7f1,
@@ -2057,12 +2064,12 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0xb000edcf,
 	0x0bf400d6,
 	0x00edd106,
-/* 0x0f7c: pg_ms_disarm_done */
+/* 0x0f98: pg_ms_disarm_done */
 	0x07f194bd,
 	0x03f00c3c,
 	0x00098000,
 	0x00f804bd,
-/* 0x0f8c: pg_fecs_method */
+/* 0x0fa8: pg_fecs_method */
 	0xe7f1a0f9,
 	0xe3f09800,
 	0x020db940,
@@ -2079,7 +2086,7 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0x00b7f101,
 	0x3db3f009,
 	0x0b2121f5,
-/* 0x0fce: pg_gr_gate */
+/* 0x0fea: pg_gr_gate */
 	0x07f100f8,
 	0x03f00c2c,
 	0x00099800,
@@ -2089,7 +2096,7 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0x00a6b00b,
 	0x014e1bf5,
 	0xf533a7f0,
-	0xb00f8c21,
+	0xb00fa821,
 	0x1bf500a6,
 	0xe7f10135,
 	0xe3f08a10,
@@ -2148,13 +2155,13 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0x3007f101,
 	0x0003f00c,
 	0xbd000980,
-/* 0x10dd: pg_gr_gate_done */
+/* 0x10f9: pg_gr_gate_done */
 	0x00a7f004,
-/* 0x10e2: pg_gr_gate_flush1_err */
+/* 0x10fe: pg_gr_gate_flush1_err */
 	0xa7f000f8,
 	0x060ef4fa,
-/* 0x10e8: pg_gr_gate_flush2_err */
-/* 0x10eb: pg_gr_gate_err */
+/* 0x1104: pg_gr_gate_flush2_err */
+/* 0x1107: pg_gr_gate_err */
 	0xf9f9a7f0,
 	0x14e7f1a0,
 	0x40e3f096,
@@ -2171,14 +2178,14 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0xf10421f4,
 	0xf40440d5,
 	0xa0fc3421,
-/* 0x112b: pg_gr_gate_fecs_err */
+/* 0x1147: pg_gr_gate_fecs_err */
 	0xf0060ef4,
-/* 0x112e: pg_gr_gate_rel_holdoff */
+/* 0x114a: pg_gr_gate_rel_holdoff */
 	0xa0f9fba7,
 	0x0c8a21f5,
-/* 0x1136: pg_gr_gate_fail_code */
+/* 0x1152: pg_gr_gate_fail_code */
 	0x00f8a0fc,
-/* 0x1138: pg_gr_ungate */
+/* 0x1154: pg_gr_ungate */
 	0x0c2c07f1,
 	0x980003f0,
 	0x04bd0009,
@@ -2220,7 +2227,7 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0x7fffc3f1,
 	0xf404dcfd,
 	0xa7f03421,
-	0x8c21f534,
+	0xa821f534,
 	0x00a6b00f,
 	0xf1421bf4,
 	0xf09cc0e7,
@@ -2237,11 +2244,11 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0x2c07f194,
 	0x0003f00c,
 	0xbd000980,
-/* 0x1221: pg_gr_ungate_done */
+/* 0x123d: pg_gr_ungate_done */
 	0x00a7f004,
-/* 0x1226: pg_gr_ungate_err */
+/* 0x1242: pg_gr_ungate_err */
 	0xa7f000f8,
-/* 0x122b: pg_recv */
+/* 0x1247: pg_recv */
 	0xf100f8ff,
 	0xf14e4997,
 	0xb8525493,
@@ -2257,7 +2264,7 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0x034e0bf5,
 	0xf505d6b0,
 	0xf803800b,
-/* 0x1265: pg_recv_kern */
+/* 0x1281: pg_recv_kern */
 	0x03d6b000,
 	0x01230bf5,
 	0xf502d6b0,
@@ -2272,9 +2279,9 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0xbd000998,
 	0x0096b004,
 	0xf5070bf4,
-/* 0x129f: pg_kern_wake_done */
+/* 0x12bb: pg_kern_wake_done */
 	0xfc0d2321,
-/* 0x12a1: pg_kern_check_on */
+/* 0x12bd: pg_kern_check_on */
 	0x0097f1c0,
 	0x0093f010,
 	0xf4049cfd,
@@ -2284,7 +2291,7 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0x3807f194,
 	0x0003f00c,
 	0xbd000980,
-	0x3821f504,
+	0x5421f504,
 	0x00a6b011,
 	0xf11f1bf4,
 	0xf00c2807,
@@ -2293,16 +2300,16 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0x0bf40096,
 	0x30e7f10d,
 	0x01d7f00a,
-/* 0x12eb: pg_kern_on_done */
+/* 0x1307: pg_kern_on_done */
 	0xfc00edd0,
-/* 0x12ef: pg_kern_check_off */
+/* 0x130b: pg_kern_check_off */
 	0xf100f8c0,
 	0xf0010097,
 	0x9cfd0093,
 	0x0e0bf404,
 	0xe7f1c0f9,
 	0xe9d10a80,
-/* 0x1307: pg_kern_check_done */
+/* 0x1323: pg_kern_check_done */
 	0xc4c0fc00,
 	0x0bf410c9,
 	0x2807f17f,
@@ -2314,18 +2321,18 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0x09980003,
 	0xb004bd00,
 	0x1bf40096,
-	0xce21f50d,
+	0xea21f50d,
 	0x00a6b00f,
-/* 0x133b: pg_kern_done_mark_hw */
+/* 0x1357: pg_kern_done_mark_hw */
 	0xf01e1bf4,
 	0x07f10197,
 	0x03f00c38,
 	0x00098000,
-/* 0x134a: pg_kern_done_ack */
+/* 0x1366: pg_kern_done_ack */
 	0xe7f104bd,
 	0x97f00a80,
 	0x00e9d110,
-/* 0x1356: pg_kern_done_abort */
+/* 0x1372: pg_kern_done_abort */
 	0x07f100f8,
 	0x03f00c44,
 	0x00099800,
@@ -2339,8 +2346,8 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0xf100e9d1,
 	0xf00a30e7,
 	0xedd001d7,
-/* 0x1389: pg_recv_kern_done */
-/* 0x138b: pg_recv_kern_pg4 */
+/* 0x13a5: pg_recv_kern_done */
+/* 0x13a7: pg_recv_kern_pg4 */
 	0xf100f800,
 	0xf0000097,
 	0x9cfd1193,
@@ -2352,9 +2359,9 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0xbd000998,
 	0x0096b004,
 	0xf5070bf4,
-/* 0x13b7: pg4_kern_wake_done */
+/* 0x13d3: pg4_kern_wake_done */
 	0xfc0d3221,
-/* 0x13b9: pg4_kern_check_on */
+/* 0x13d5: pg4_kern_check_on */
 	0x0097f1c0,
 	0x0093f010,
 	0xf4049cfd,
@@ -2371,16 +2378,16 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0xf10d0bf4,
 	0xf00a50e7,
 	0xedd001d7,
-/* 0x13f9: pg4_kern_on_done */
+/* 0x1415: pg4_kern_on_done */
 	0xf8c0fc00,
-/* 0x13fd: pg4_kern_check_off */
+/* 0x1419: pg4_kern_check_off */
 	0x0097f100,
 	0x0093f001,
 	0xf4049cfd,
 	0xc0f90e0b,
 	0x0a90e7f1,
 	0xfc00e9d1,
-/* 0x1415: pg4_kern_check_done */
+/* 0x1431: pg4_kern_check_done */
 	0x10c9c4c0,
 	0xff710bf5,
 	0x0c3c07f1,
@@ -2391,16 +2398,16 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0x4007f101,
 	0x0003f00c,
 	0xbd000980,
-/* 0x143d: pg4_kern_done_ack */
+/* 0x1459: pg4_kern_done_ack */
 	0x90e7f104,
 	0x1097f00a,
 	0xf800e9d1,
-/* 0x1449: pg_cmd_init */
+/* 0x1465: pg_cmd_init */
 	0xf9e0f900,
 	0x00b7f0d0,
 	0x0db121f5,
 	0xf500b7f0,
-	0xf00e7b21,
+	0xf00e8921,
 	0x07f10117,
 	0x03f00c24,
 	0x00018000,
@@ -2424,7 +2431,7 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0xb9020cb9,
 	0x21f5020b,
 	0x00f80337,
-/* 0x14b8: pg_cmd_disallow */
+/* 0x14d4: pg_cmd_disallow */
 	0xd0f9e0f9,
 	0x07f194bd,
 	0x03f00c28,
@@ -2434,15 +2441,15 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0x00098000,
 	0x21f504bd,
 	0xb7f00da1,
-	0x7b21f500,
-	0x3821f50e,
+	0x8921f500,
+	0x5421f50e,
 	0xf0a0f911,
 	0x21f500b7,
 	0xc0fc0db1,
 	0xe0fcd0fc,
 	0xf5020bb9,
 	0xf8033721,
-/* 0x14fd: pg_cmd_allow */
+/* 0x1519: pg_cmd_allow */
 	0xf9e0f900,
 	0x0117f0d0,
 	0x0c2807f1,
@@ -2451,11 +2458,11 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0xf501b7f0,
 	0xf00db121,
 	0x21f501b7,
-	0xd0fc0e7b,
+	0xd0fc0e89,
 	0xc7f0e0fc,
 	0x020bb901,
 	0x033721f5,
-/* 0x152e: pg_cmd_stat */
+/* 0x154a: pg_cmd_stat */
 	0x07f100f8,
 	0x03f00c28,
 	0x000c9800,
@@ -2486,34 +2493,34 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0x980003f0,
 	0x04bd000b,
 	0x033721f5,
-/* 0x15a6: pg_cmd_gate */
+/* 0x15c2: pg_cmd_gate */
 	0xe0f900f8,
 	0x07f1d0f9,
 	0x03f00c28,
 	0x00099800,
 	0x96b004bd,
 	0x0d0bf400,
-	0x0fce21f5,
+	0x0fea21f5,
 	0xf402acb9,
-/* 0x15c6: pg_cmd_gate_disallowed */
+/* 0x15e2: pg_cmd_gate_disallowed */
 	0xc7f0060e,
-/* 0x15c9: pg_cmd_gate_reply */
+/* 0x15e5: pg_cmd_gate_reply */
 	0xfcd0fcfe,
 	0x3007f1e0,
 	0x0003f00c,
 	0xbd000b98,
 	0x3721f504,
-/* 0x15df: pg_cmd_ungate */
+/* 0x15fb: pg_cmd_ungate */
 	0xf900f803,
 	0xf5d0f9e0,
-	0xb9113821,
+	0xb9115421,
 	0xd0fc02ac,
 	0x07f1e0fc,
 	0x03f00c30,
 	0x000b9800,
 	0x21f504bd,
 	0x00f80337,
-/* 0x1600: pg_init */
+/* 0x161c: pg_init */
 	0x07f194bd,
 	0x03f00c24,
 	0x00098000,
@@ -2546,37 +2553,30 @@ static uint32_t gk104_elpg_pmu_code[] = {
 	0x4807f104,
 	0x0003f00c,
 	0xbd000980,
-/* 0x1683: idle_recv */
+/* 0x169f: idle_recv */
 	0xf800f804,
-/* 0x1685: idle */
+/* 0x16a1: idle */
 	0x0031f400,
 	0x05d417f1,
 	0xb60011cf,
 	0x07f10110,
 	0x01d005d4,
-/* 0x169b: idle_loop */
+/* 0x16b7: idle_loop */
 	0xf004bd00,
 	0x32f45817,
-/* 0x16a1: idle_proc */
-/* 0x16a1: idle_proc_exec */
+/* 0x16bd: idle_proc */
+/* 0x16bd: idle_proc_exec */
 	0xb910f902,
 	0x21f5021e,
 	0x10fc0340,
 	0xf40911f4,
 	0x0ef40231,
-/* 0x16b5: idle_proc_next */
+/* 0x16d1: idle_proc_next */
 	0x5810b6ef,
 	0xf4061fb8,
 	0x02f4e61b,
 	0x0028f4dd,
 	0x00c10ef4,
-	0x00000000,
-	0x00000000,
-	0x00000000,
-	0x00000000,
-	0x00000000,
-	0x00000000,
-	0x00000000,
 	0x00000000,
 	0x00000000,
 	0x00000000,

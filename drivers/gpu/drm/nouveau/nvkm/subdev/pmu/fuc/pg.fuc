@@ -55,6 +55,8 @@ pg_idlefilth: .b32 0x00040000
 #define NV_PPWR_PMU_IDLE_CTRL_SUPP(i) (8 * (i) + 0x0a30)
 #define NV_PPWR_PG_INTRSTAT(i)        (4 * (i) + 0x0a80)
 #define NV_PPWR_PG_STAT(i)            (4 * (i) + 0x0aa8)
+#define NV_PPWR_PG_UNK_AD0(i)         (4 * (i) + 0x0ad0)
+#define NV_PPWR_PG_UNK_AF8(i)         (4 * (i) + 0x0af8)
 #define NV_PPWR_FIFO_HOLDOFF                     0x1290
 #define NV_PPWR_FIFO_HOLDOFF_STAT                0x130c
 
@@ -328,6 +330,10 @@ pg_hw_arm:
 		bra e #pg_hw_arm_cfg
 		iowrs I[$r14] $r13
 		pg_hw_arm_cfg:
+		mov $r14 NV_PPWR_PG_UNK_AD0(0)
+		iowr I[$r14] $r0
+		mov $r14 NV_PPWR_PG_UNK_AF8(0)
+		iowr I[$r14] $r0
 		mov $r14 NV_PPWR_PG_IDLEFILTH(0)
 		ld(b32, $r13, #pg_idlefilth)
 		iowr I[$r14] $r13
@@ -391,6 +397,10 @@ pg_ms_arm:
 		bra e #pg_ms_arm_cfg
 		iowrs I[$r14] $r13
 		pg_ms_arm_cfg:
+		mov $r14 NV_PPWR_PG_UNK_AD0(4)
+		iowr I[$r14] $r0
+		mov $r14 NV_PPWR_PG_UNK_AF8(4)
+		iowr I[$r14] $r0
 		mov $r14 NV_PPWR_PG_IDLEFILTH(4)
 		imm32($r13, 0x00007e90)
 		iowr I[$r14] $r13
