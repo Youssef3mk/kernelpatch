@@ -25,6 +25,9 @@
 #include "ram.h"
 #include "ramfuc.h"
 
+#include <linux/delay.h>
+#include <linux/jiffies.h>
+
 #include <core/option.h>
 #include <subdev/bios.h>
 #include <subdev/bios/init.h>
@@ -1227,6 +1230,108 @@ gk104_ram_prog_0(struct gk104_ram *ram, u32 freq)
 	nvkm_mask(device, 0x10f444, mask, data);
 }
 
+static int
+gk104_ram_calc_vpos(u32 vblanks, u32 vblanke, u32 vtotal, u32 vline,
+		    int *vblank_lines, int *vdisplay)
+{
+	if (vblank_lines)
+		*vblank_lines = (vtotal - vblanks) + vblanke;
+	if (vdisplay)
+		*vdisplay = vblanks - vblanke;
+
+	if (vline >= vblanks)
+		return -(int)((vtotal - vline) + vblanke);
+	if (vline < vblanke)
+		return -(int)(vblanke - vline);
+	return (int)(vline - vblanke);
+}
+
+static bool
+gk104_ram_pick_head(struct nvkm_device *device, int *out_head,
+		    u32 *out_vblanke, u32 *out_vblanks, u32 *out_vtotal)
+{
+	u32 pmask;
+	u64 best_px = 0;
+	int head;
+
+	if (!device->disp || device->chipset < 0xd0)
+		return false;
+
+	pmask = nvkm_rd32(device, 0x612004) & 0x0000000f;
+	for (head = 0; head < 4; head++) {
+		u32 hoff = head * 0x300;
+		u32 hz, hvtotal, htotal, vtotal, vblanke, vblanks;
+		u64 px;
+
+		if (!(pmask & BIT(head)))
+			continue;
+
+		hz = nvkm_rd32(device, 0x640450 + hoff);
+		hvtotal = nvkm_rd32(device, 0x640414 + hoff);
+		vtotal = (hvtotal >> 16) & 0xffff;
+		htotal = hvtotal & 0xffff;
+		vblanke = (nvkm_rd32(device, 0x64041c + hoff) >> 16) & 0xffff;
+		vblanks = (nvkm_rd32(device, 0x640420 + hoff) >> 16) & 0xffff;
+
+		if (!hz || !vtotal || !vblanks || vblanks >= vtotal ||
+		    vblanke >= vblanks)
+			continue;
+
+		px = (u64)htotal * vtotal;
+		if (px >= best_px) {
+			best_px = px;
+			*out_head = head;
+			*out_vblanke = vblanke;
+			*out_vblanks = vblanks;
+			*out_vtotal = vtotal;
+		}
+	}
+
+	return best_px != 0;
+}
+
+static void
+gk104_ram_wait_vblank(struct gk104_ram *ram)
+{
+	struct nvkm_device *device = ram->base.fb->subdev.device;
+	u32 vblanke, vblanks, vtotal, rgpos_off, vline;
+	unsigned long deadline;
+	int head = -1, vblank_lines = 0, vdisplay = 0, vpos, min_rem, i;
+
+	if (!gk104_ram_pick_head(device, &head, &vblanke, &vblanks, &vtotal))
+		return;
+
+	rgpos_off = head * 0x800;
+	deadline = jiffies + msecs_to_jiffies(50);
+
+	while (time_before(jiffies, deadline)) {
+		vline = nvkm_rd32(device, 0x616340 + rgpos_off) & 0xffff;
+		vpos = gk104_ram_calc_vpos(vblanks, vblanke, vtotal, vline,
+					   &vblank_lines, &vdisplay);
+		min_rem = (vblank_lines > 4) ? (vblank_lines - 4) : vblank_lines;
+
+		/* Fire right at VBlank onset so FB_PAUSE fits inside blanking. */
+		if (vpos < 0 && vpos <= -min_rem)
+			return;
+
+		if (vdisplay > 65 && vpos >= vdisplay - 60 && vpos < vdisplay) {
+			for (i = 0; i < 4000; i++) {
+				vline = nvkm_rd32(device, 0x616340 + rgpos_off) & 0xffff;
+				vpos = gk104_ram_calc_vpos(vblanks, vblanke, vtotal, vline,
+							   &vblank_lines, &vdisplay);
+				if (vpos < 0) {
+					if (vpos <= -min_rem)
+						return;
+					break;
+				}
+				udelay(1);
+			}
+		}
+
+		usleep_range(80, 150);
+	}
+}
+
 int
 gk104_ram_prog(struct nvkm_ram *base)
 {
@@ -1241,6 +1346,7 @@ gk104_ram_prog(struct nvkm_ram *base)
 	}
 
 	gk104_ram_prog_0(ram, 1000);
+	gk104_ram_wait_vblank(ram);
 	ram_exec(fuc, true);
 	gk104_ram_prog_0(ram, next->freq);
 
