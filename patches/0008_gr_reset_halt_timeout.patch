@@ -1,0 +1,60 @@
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/gr/gf100.c b/drivers/gpu/drm/nouveau/nvkm/engine/gr/gf100.c
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/gr/gf100.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/gr/gf100.c
+@@ -748,7 +748,7 @@
+ }
+ 
+ static int
+-gf100_gr_fecs_ctrl_ctxsw(struct gf100_gr *gr, u32 mthd)
++gf100_gr_fecs_ctrl_ctxsw_(struct gf100_gr *gr, u32 mthd, u64 msec, bool warn)
+ {
+ 	struct nvkm_device *device = gr->base.engine.subdev.device;
+ 
+@@ -756,7 +756,9 @@
+ 	nvkm_wr32(device, 0x409800, 0x00000000);
+ 	nvkm_wr32(device, 0x409500, 0xffffffff);
+ 	nvkm_wr32(device, 0x409504, mthd);
+-	nvkm_msec(device, 2000,
++	nvkm_msec(device, msec,
++		if (!warn)
++			NVKM_DELAY
+ 		u32 stat = nvkm_rd32(device, 0x409804);
+ 		if (stat == 0x00000002)
+ 			return -EIO;
+@@ -768,6 +770,12 @@
+ }
+ 
+ static int
++gf100_gr_fecs_ctrl_ctxsw(struct gf100_gr *gr, u32 mthd)
++{
++	return gf100_gr_fecs_ctrl_ctxsw_(gr, mthd, 2000, true);
++}
++
++static int
+ gf100_gr_fecs_start_ctxsw(struct nvkm_gr *base)
+ {
+ 	struct gf100_gr *gr = gf100_gr(base);
+@@ -804,7 +812,7 @@
+ 
+ 	if (gr->firmware) {
+ 		mutex_lock(&gr->fecs.mutex);
+-		ret = gf100_gr_fecs_ctrl_ctxsw(gr, 0x04);
++		ret = gf100_gr_fecs_ctrl_ctxsw_(gr, 0x04, 100, false);
+ 		mutex_unlock(&gr->fecs.mutex);
+ 	}
+ 
+@@ -2325,10 +2333,13 @@
+ 	struct nvkm_subdev *subdev = &base->engine.subdev;
+ 	struct nvkm_device *device = subdev->device;
+ 	struct gf100_gr *gr = gf100_gr(base);
++	int ret;
+ 
+ 	nvkm_mask(device, 0x400500, 0x00000001, 0x00000000);
+ 
+-	WARN_ON(gf100_gr_fecs_halt_pipeline(gr));
++	ret = gf100_gr_fecs_halt_pipeline(gr);
++	if (ret)
++		nvkm_warn(subdev, "FECS halt pipeline failed (%d), resetting anyway\n", ret);
+ 
+ 	subdev->func->fini(subdev, NVKM_POWEROFF);
+ 	nvkm_mc_disable(device, subdev->type, subdev->inst);
