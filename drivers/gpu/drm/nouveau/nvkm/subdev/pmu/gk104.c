@@ -499,7 +499,7 @@ gk104_pmu_load(struct nvkm_pmu *pmu, int ver, const struct nvkm_pmu_fwif *fwif)
 
 	if (pmu->ext.fw.size != GK104_PMU_FW_SIZE) {
 		nvkm_error(&pmu->subdev,
-			   "unexpected GK104 PMU firmware size %zu (expected %u)\n",
+			   "unexpected GK104 PMU firmware size %u (expected %u)\n",
 			   pmu->ext.fw.size, GK104_PMU_FW_SIZE);
 		nvkm_blob_dtor(&pmu->ext.fw);
 		return -EINVAL;
