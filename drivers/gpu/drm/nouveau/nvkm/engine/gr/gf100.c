@@ -927,7 +927,6 @@ static int
 gf100_gr_fecs_elpg_bind(struct gf100_gr *gr)
 {
 	struct nvkm_device *device = gr->base.engine.subdev.device;
-	struct nvkm_vmm_map map = {};
 	static struct lock_class_key key;
 	u32 size, target, inst_val;
 	int ret;
@@ -968,8 +967,8 @@ gf100_gr_fecs_elpg_bind(struct gf100_gr *gr)
 		if (ret)
 			goto err;
 
-		map.memory = gr->elpg_buf;
-		ret = nvkm_vmm_map(gr->elpg_vmm, gr->elpg_vma, NULL, 0, &map);
+		ret = nvkm_memory_map(gr->elpg_buf, 0, gr->elpg_vmm,
+				      gr->elpg_vma, NULL, 0);
 		if (ret)
 			goto err;
 	}

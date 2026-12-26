@@ -223,7 +223,6 @@ static int
 gk104_pmu_ext_alloc(struct nvkm_pmu *pmu)
 {
 	struct nvkm_device *device = pmu->subdev.device;
-	struct nvkm_vmm_map map = {};
 	static struct lock_class_key key;
 	u64 ucode_size = ALIGN(pmu->ext.fw.size, 0x1000);
 	const u32 *src = pmu->ext.fw.data;
@@ -273,8 +272,8 @@ gk104_pmu_ext_alloc(struct nvkm_pmu *pmu)
 	if (ret)
 		return ret;
 
-	map.memory = pmu->ext.ucode;
-	ret = nvkm_vmm_map(pmu->ext.vmm, pmu->ext.vma, NULL, 0, &map);
+	ret = nvkm_memory_map(pmu->ext.ucode, 0, pmu->ext.vmm, pmu->ext.vma,
+			      NULL, 0);
 	if (ret)
 		nvkm_vmm_put(pmu->ext.vmm, &pmu->ext.vma);
 	return ret;
