@@ -232,12 +232,15 @@ nvkm_pmu_dtor(struct nvkm_subdev *subdev)
 	nvkm_falcon_qmgr_del(&pmu->qmgr);
 	nvkm_falcon_dtor(&pmu->falcon);
 	if (pmu->ext.vmm) {
+		if (pmu->ext.surf_vma)
+			nvkm_vmm_put(pmu->ext.vmm, &pmu->ext.surf_vma);
 		if (pmu->ext.vma)
 			nvkm_vmm_put(pmu->ext.vmm, &pmu->ext.vma);
 		if (pmu->ext.inst)
 			nvkm_vmm_part(pmu->ext.vmm, pmu->ext.inst);
 		nvkm_vmm_unref(&pmu->ext.vmm);
 	}
+	nvkm_memory_unref(&pmu->ext.surf);
 	nvkm_memory_unref(&pmu->ext.ucode);
 	nvkm_memory_unref(&pmu->ext.inst);
 	nvkm_blob_dtor(&pmu->ext.fw);
@@ -264,7 +267,8 @@ nvkm_pmu_ctor(const struct nvkm_pmu_fwif *fwif, struct nvkm_device *device,
 
 	mutex_init(&pmu->send.mutex);
 	mutex_init(&pmu->elpg.mutex);
-	init_completion(&pmu->ext.init_done);
+	for (ret = 0; ret < ARRAY_SIZE(pmu->elpg.disallow_done); ret++)
+		init_completion(&pmu->elpg.disallow_done[ret]);
 
 	INIT_WORK(&pmu->recv.work, nvkm_pmu_recv);
 	init_waitqueue_head(&pmu->recv.wait);

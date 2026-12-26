@@ -80,6 +80,9 @@ struct nvkm_falcon_msgq {
 	u32 offset;
 
 	u32 position;
+
+	void (*event)(void *priv, struct nvfw_falcon_msg *hdr);
+	void *event_priv;
 };
 
 #define FLCNQ_PRINTK(q,l,p,f,a...) FLCN_PRINTK((q)->qmgr->falcon, l, p, "%s: "f, (q)->name, ##a)

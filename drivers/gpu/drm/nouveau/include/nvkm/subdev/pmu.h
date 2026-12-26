@@ -21,14 +21,17 @@ struct nvkm_pmu {
 		struct nvkm_blob fw;
 		struct nvkm_memory *inst;
 		struct nvkm_memory *ucode;
+		struct nvkm_memory *surf;
 		struct nvkm_vmm *vmm;
 		struct nvkm_vma *vma;
-		struct completion init_done;
+		struct nvkm_vma *surf_vma;
+		struct work_struct pg_work;
 		bool active;
 	} ext;
 
 	struct {
 		struct mutex mutex;
+		struct completion disallow_done[5];
 		bool gr_bound;
 		bool initialized[5];
 		bool faulted[5];
