@@ -36,7 +36,7 @@ nvkm_pmu_fan_controlled(struct nvkm_device *device)
 	/* Internal PMU FW does not currently control fans in any way,
 	 * allow SW control of fans instead.
 	 */
-	if (pmu && pmu->func->code.size)
+	if (pmu && (pmu->func->code.size || pmu->ext.active))
 		return false;
 
 	/* Default (board-loaded, or VBIOS PMU/PREOS) PMU FW on Fermi
@@ -59,10 +59,47 @@ nvkm_pmu_elpg_enabled(struct nvkm_pmu *pmu)
 	return pmu && pmu->ext.active && pmu->func->elpg_allow;
 }
 
+static int
+__nvkm_pmu_elpg_allow(struct nvkm_pmu *pmu, int engine)
+{
+	int ret = 0;
+
+	if (pmu->elpg.disallow_cnt[engine] > 0)
+		pmu->elpg.disallow_cnt[engine]--;
+	if (pmu->elpg.faulted[engine])
+		return -EIO;
+	if (pmu->elpg.disallow_cnt[engine] == 0 && pmu->elpg.initialized[engine]) {
+		if (engine != NVKM_PMU_ELPG_GR || pmu->elpg.gr_bound)
+			ret = pmu->func->elpg_allow(pmu, engine);
+	}
+	return ret;
+}
+
+static int
+__nvkm_pmu_elpg_disallow(struct nvkm_pmu *pmu, int engine)
+{
+	int ret = 0;
+
+	if (pmu->elpg.faulted[engine]) {
+		pmu->elpg.disallow_cnt[engine]++;
+		return -EIO;
+	}
+
+	if (pmu->elpg.disallow_cnt[engine] == 0 && pmu->elpg.initialized[engine]) {
+		if (engine != NVKM_PMU_ELPG_GR || pmu->elpg.gr_bound) {
+			ret = pmu->func->elpg_disallow(pmu, engine);
+			if (ret)
+				pmu->elpg.faulted[engine] = true;
+		}
+	}
+	pmu->elpg.disallow_cnt[engine]++;
+	return ret;
+}
+
 int
 nvkm_pmu_elpg_allow(struct nvkm_pmu *pmu, int engine)
 {
-	int ret = 0;
+	int ret;
 
 	if (!nvkm_pmu_elpg_enabled(pmu))
 		return 0;
@@ -70,12 +107,7 @@ nvkm_pmu_elpg_allow(struct nvkm_pmu *pmu, int engine)
 		return -EINVAL;
 
 	mutex_lock(&pmu->elpg.mutex);
-	if (pmu->elpg.disallow_cnt[engine] > 0)
-		pmu->elpg.disallow_cnt[engine]--;
-	if (pmu->elpg.disallow_cnt[engine] == 0 && pmu->elpg.initialized[engine]) {
-		if (engine != NVKM_PMU_ELPG_GR || pmu->elpg.gr_bound)
-			ret = pmu->func->elpg_allow(pmu, engine);
-	}
+	ret = __nvkm_pmu_elpg_allow(pmu, engine);
 	mutex_unlock(&pmu->elpg.mutex);
 	return ret;
 }
@@ -83,7 +115,7 @@ nvkm_pmu_elpg_allow(struct nvkm_pmu *pmu, int engine)
 int
 nvkm_pmu_elpg_disallow(struct nvkm_pmu *pmu, int engine)
 {
-	int ret = 0;
+	int ret;
 
 	if (!nvkm_pmu_elpg_enabled(pmu))
 		return 0;
@@ -91,11 +123,32 @@ nvkm_pmu_elpg_disallow(struct nvkm_pmu *pmu, int engine)
 		return -EINVAL;
 
 	mutex_lock(&pmu->elpg.mutex);
-	if (pmu->elpg.disallow_cnt[engine] == 0 && pmu->elpg.initialized[engine]) {
-		if (engine != NVKM_PMU_ELPG_GR || pmu->elpg.gr_bound)
-			ret = pmu->func->elpg_disallow(pmu, engine);
+	ret = __nvkm_pmu_elpg_disallow(pmu, engine);
+	mutex_unlock(&pmu->elpg.mutex);
+	return ret;
+}
+
+int
+nvkm_pmu_elpg_user_set(struct nvkm_pmu *pmu, int engine, bool allow)
+{
+	int ret = 0;
+
+	if (!nvkm_pmu_elpg_enabled(pmu))
+		return -ENODEV;
+	if (engine != NVKM_PMU_ELPG_GR && engine != NVKM_PMU_ELPG_MS)
+		return -EINVAL;
+
+	mutex_lock(&pmu->elpg.mutex);
+	if (allow && pmu->elpg.user_disallow[engine]) {
+		pmu->elpg.user_disallow[engine] = false;
+		ret = __nvkm_pmu_elpg_allow(pmu, engine);
+	} else if (!allow && !pmu->elpg.user_disallow[engine]) {
+		ret = __nvkm_pmu_elpg_disallow(pmu, engine);
+		if (ret)
+			__nvkm_pmu_elpg_allow(pmu, engine);
+		else
+			pmu->elpg.user_disallow[engine] = true;
 	}
-	pmu->elpg.disallow_cnt[engine]++;
 	mutex_unlock(&pmu->elpg.mutex);
 	return ret;
 }

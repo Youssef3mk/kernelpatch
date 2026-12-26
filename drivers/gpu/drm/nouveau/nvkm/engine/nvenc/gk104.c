@@ -95,8 +95,13 @@ gk104_nvenc_fini(struct nvkm_engine *engine, enum nvkm_suspend_state suspend)
 	struct nvkm_subdev *subdev = &engine->subdev;
 	struct nvkm_device *device = subdev->device;
 	const u32 base = nvenc->addr;
+	int ret;
 
-	nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_MS);
+	ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_MS);
+	if (ret) {
+		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_MS);
+		return ret;
+	}
 	nvkm_mc_intr_mask(device, subdev->type, subdev->inst, false);
 	if (nvkm_mc_enabled(device, subdev->type, subdev->inst)) {
 		nvkm_mask(device, base + 0x048, 0x00000003, 0x00000000);
@@ -122,7 +127,11 @@ gk104_nvenc_init(struct nvkm_engine *engine)
 		return -ENOENT;
 	}
 
-	nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_MS);
+	ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_MS);
+	if (ret) {
+		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_MS);
+		return ret;
+	}
 
 	if (nvkm_mc_enabled(device, subdev->type, subdev->inst)) {
 		nvkm_mask(device, base + 0x048, 0x00000003, 0x00000000);

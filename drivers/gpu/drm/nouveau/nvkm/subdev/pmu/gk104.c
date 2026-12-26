@@ -224,7 +224,7 @@ gk104_pmu_ext_alloc(struct nvkm_pmu *pmu)
 {
 	struct nvkm_device *device = pmu->subdev.device;
 	struct nvkm_vmm_map map = {};
-	struct lock_class_key key;
+	static struct lock_class_key key;
 	u64 ucode_size = ALIGN(pmu->ext.fw.size, 0x1000);
 	const u32 *src = pmu->ext.fw.data;
 	u32 i;
@@ -313,6 +313,7 @@ gk104_pmu_ext_fini(struct nvkm_pmu *pmu)
 	nvkm_falcon_cmdq_fini(pmu->lpq);
 	nvkm_falcon_cmdq_fini(pmu->hpq);
 	reinit_completion(&pmu->ext.init_done);
+	pmu->func->reset(pmu);
 }
 
 static int
@@ -423,6 +424,9 @@ gk104_pmu_ext_init(struct nvkm_pmu *pmu)
 		nvkm_error(subdev, "external PMU init timeout\n");
 		return -ETIMEDOUT;
 	}
+
+	pmu->elpg.faulted[NVKM_PMU_ELPG_GR] = false;
+	pmu->elpg.faulted[NVKM_PMU_ELPG_MS] = false;
 
 	/* Initialize GR (engine 0) and MS/video (engine 4) ELPG. */
 	ret = gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_ELPG,

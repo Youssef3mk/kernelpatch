@@ -508,8 +508,7 @@ nouveau_debugfs_elpg_set(struct file *file, const char __user *ubuf,
 		return ret;
 	}
 
-	ret = allow ? nvkm_pmu_elpg_allow(pmu, engine) :
-		      nvkm_pmu_elpg_disallow(pmu, engine);
+	ret = nvkm_pmu_elpg_user_set(pmu, engine, allow);
 	pm_runtime_mark_last_busy(drm->dev);
 	pm_runtime_put_autosuspend(drm->dev);
 	return ret < 0 ? ret : len;

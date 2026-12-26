@@ -31,6 +31,8 @@ struct nvkm_pmu {
 		struct mutex mutex;
 		bool gr_bound;
 		bool initialized[5];
+		bool faulted[5];
+		bool user_disallow[5];
 		int disallow_cnt[5];
 	} elpg;
 
@@ -63,6 +65,7 @@ bool nvkm_pmu_fan_controlled(struct nvkm_device *);
 bool nvkm_pmu_elpg_enabled(struct nvkm_pmu *);
 int  nvkm_pmu_elpg_allow(struct nvkm_pmu *, int engine);
 int  nvkm_pmu_elpg_disallow(struct nvkm_pmu *, int engine);
+int  nvkm_pmu_elpg_user_set(struct nvkm_pmu *, int engine, bool allow);
 int  nvkm_pmu_elpg_stat(struct nvkm_pmu *, int engine, u32 *pg_stat,
 			u32 *idle_cnt, u32 *intr_stat);
 

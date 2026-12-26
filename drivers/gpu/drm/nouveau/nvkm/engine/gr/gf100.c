@@ -780,9 +780,14 @@ gf100_gr_fecs_start_ctxsw(struct nvkm_gr *base)
 {
 	struct gf100_gr *gr = gf100_gr(base);
 	struct nvkm_device *device = gr->base.engine.subdev.device;
-	int ret = 0;
+	int ret;
 
-	nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
+	ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
+	if (ret) {
+		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
+		return ret;
+	}
+
 	mutex_lock(&gr->fecs.mutex);
 	if (!--gr->fecs.disable) {
 		if (WARN_ON(ret = gf100_gr_fecs_ctrl_ctxsw(gr, 0x39)))
@@ -798,9 +803,14 @@ gf100_gr_fecs_stop_ctxsw(struct nvkm_gr *base)
 {
 	struct gf100_gr *gr = gf100_gr(base);
 	struct nvkm_device *device = gr->base.engine.subdev.device;
-	int ret = 0;
+	int ret;
 
-	nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
+	ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
+	if (ret) {
+		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
+		return ret;
+	}
+
 	mutex_lock(&gr->fecs.mutex);
 	if (!gr->fecs.disable++) {
 		if (WARN_ON(ret = gf100_gr_fecs_ctrl_ctxsw(gr, 0x38)))
@@ -918,7 +928,7 @@ gf100_gr_fecs_elpg_bind(struct gf100_gr *gr)
 {
 	struct nvkm_device *device = gr->base.engine.subdev.device;
 	struct nvkm_vmm_map map = {};
-	struct lock_class_key key;
+	static struct lock_class_key key;
 	u32 size, target, inst_val;
 	int ret;
 
@@ -2151,6 +2161,7 @@ gf100_gr_init_(struct nvkm_gr *base)
 	struct nvkm_subdev *subdev = &base->engine.subdev;
 	struct nvkm_device *device = subdev->device;
 	bool reset = device->chipset == 0x137 || device->chipset == 0x138;
+	bool took_disallow = false;
 	int ret;
 
 	/* On certain GP107/GP108 boards, we trigger a weird issue where
@@ -2178,7 +2189,14 @@ gf100_gr_init_(struct nvkm_gr *base)
 	}
 
 	nvkm_pmu_pgob(gr->base.engine.subdev.device->pmu, false);
-	nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
+	if (!gr->elpg_disallowed) {
+		ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
+		if (ret) {
+			nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
+			return ret;
+		}
+		took_disallow = true;
+	}
 
 	ret = nvkm_falcon_get(&gr->fecs.falcon, subdev);
 	if (ret)
@@ -2193,6 +2211,7 @@ gf100_gr_init_(struct nvkm_gr *base)
 		goto err_gpccs;
 
 	nvkm_inth_allow(&subdev->inth);
+	gr->elpg_disallowed = false;
 	nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
 	return 0;
 
@@ -2201,7 +2220,8 @@ err_gpccs:
 err_fecs:
 	nvkm_falcon_put(&gr->fecs.falcon, subdev);
 err_elpg:
-	nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
+	if (took_disallow)
+		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
 	return ret;
 }
 
@@ -2211,13 +2231,18 @@ gf100_gr_fini(struct nvkm_gr *base, bool suspend)
 	struct gf100_gr *gr = gf100_gr(base);
 	struct nvkm_subdev *subdev = &gr->base.engine.subdev;
 	struct nvkm_device *device = subdev->device;
+	int ret;
 
-	nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
+	if (!gr->elpg_disallowed) {
+		ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
+		if (ret)
+			nvkm_warn(subdev, "GR ELPG disallow failed (%d)\n", ret);
+		gr->elpg_disallowed = true;
+	}
 	nvkm_inth_block(&subdev->inth);
 
 	nvkm_falcon_put(&gr->gpccs.falcon, subdev);
 	nvkm_falcon_put(&gr->fecs.falcon, subdev);
-	nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
 	return 0;
 }
 
@@ -2227,6 +2252,10 @@ gf100_gr_dtor(struct nvkm_gr *base)
 	struct gf100_gr *gr = gf100_gr(base);
 	struct nvkm_device *device = gr->base.engine.subdev.device;
 
+	if (gr->elpg_disallowed) {
+		gr->elpg_disallowed = false;
+		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
+	}
 	if (device->pmu)
 		device->pmu->elpg.gr_bound = false;
 
@@ -2437,7 +2466,11 @@ gf100_gr_reset(struct nvkm_gr *base)
 	struct gf100_gr *gr = gf100_gr(base);
 	int ret;
 
-	nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
+	ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
+	if (ret) {
+		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
+		return ret;
+	}
 	nvkm_mask(device, 0x400500, 0x00000001, 0x00000000);
 
 	ret = gf100_gr_fecs_halt_pipeline(gr);
