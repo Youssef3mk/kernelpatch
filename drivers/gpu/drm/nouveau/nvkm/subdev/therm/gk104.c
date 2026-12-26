@@ -85,7 +85,8 @@ gk104_clkgate_engine_present(struct nvkm_device *dev,
 
 static void
 gk104_clkgate_clear_pack(struct nvkm_device *dev,
-			 const struct nvkm_therm_clkgate_pack *pack)
+			 const struct nvkm_therm_clkgate_pack *pack,
+			 bool gr_enabled)
 {
 	const struct nvkm_therm_clkgate_init *init;
 	u32 addr, next;
@@ -93,8 +94,12 @@ gk104_clkgate_clear_pack(struct nvkm_device *dev,
 	for (; pack && pack->init; pack++) {
 		for (init = pack->init; init && init->count; init++) {
 			next = init->addr + init->count * 8;
-			for (addr = init->addr; addr < next; addr += 8)
+			for (addr = init->addr; addr < next; addr += 8) {
+				if (!gr_enabled &&
+				    addr >= 0x400000 && addr < 0x420000)
+					continue;
 				nvkm_wr32(dev, addr, 0);
+			}
 		}
 	}
 }
@@ -202,11 +207,14 @@ gk104_clkgate_fini(struct nvkm_therm *base, bool suspend)
 	 * NV390 _nv019140rm().
 	 */
 	if (dev->chipset == 0xe4 && therm->clkgate_active) {
-		gk104_clkgate_clear_pack(dev, gk104_therm_clkgate_pack);
-		gk104_clkgate_clear_pack(dev, gk104_fb_clkgate_pack);
-		if (nvkm_device_subdev(dev, NVKM_ENGINE_GR, 0) &&
-		    (nvkm_rd32(dev, 0x000200) & 0x00001000))
-			gk104_clkgate_clear_pack(dev, gk104_clkgate_pack_full);
+		bool gr_enabled = nvkm_rd32(dev, 0x000200) & 0x00001000;
+
+		gk104_clkgate_clear_pack(dev, gk104_therm_clkgate_pack,
+					 gr_enabled);
+		gk104_clkgate_clear_pack(dev, gk104_fb_clkgate_pack,
+					 gr_enabled);
+		gk104_clkgate_clear_pack(dev, gk104_clkgate_pack_full,
+					 gr_enabled);
 		therm->clkgate_active = false;
 	}
 }

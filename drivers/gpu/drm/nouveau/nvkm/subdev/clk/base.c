@@ -362,6 +362,9 @@ nvkm_pstate_prog(struct nvkm_clk *clk, int pstatei)
 	if (!pstate)
 		return -EINVAL;
 
+	nvkm_pmu_elpg_disallow(subdev->device->pmu, NVKM_PMU_ELPG_GR);
+	nvkm_pmu_elpg_disallow(subdev->device->pmu, NVKM_PMU_ELPG_MS);
+
 	nvkm_debug(subdev, "setting performance state %d\n", pstatei);
 	clk->pstate = pstatei;
 
@@ -380,9 +383,12 @@ nvkm_pstate_prog(struct nvkm_clk *clk, int pstatei)
 
 	cstate = nvkm_cstate_select(clk, pstate, NVKM_CLK_CSTATE_HIGHEST,
 				    false, &ret);
-	if (!cstate)
-		return ret;
-	return nvkm_cstate_prog(clk, pstate, cstate);
+	if (cstate)
+		ret = nvkm_cstate_prog(clk, pstate, cstate);
+
+	nvkm_pmu_elpg_allow(subdev->device->pmu, NVKM_PMU_ELPG_MS);
+	nvkm_pmu_elpg_allow(subdev->device->pmu, NVKM_PMU_ELPG_GR);
+	return ret;
 }
 
 static void
@@ -423,9 +429,7 @@ nvkm_pstate_work(struct work_struct *work)
 		if (pstate < 0) {
 			clk->pstate = -1;
 		} else {
-			nvkm_pmu_elpg_disallow(clk->subdev.device->pmu);
 			ret = nvkm_pstate_prog(clk, pstate);
-			nvkm_pmu_elpg_allow(clk->subdev.device->pmu);
 			if (ret) {
 				nvkm_error(subdev,
 					   "error setting pstate %d: %d\n",
@@ -464,9 +468,7 @@ nvkm_pstate_work(struct work_struct *work)
 
 		if (cstate &&
 		    (cstate != clk->cstate || clk->cstate_temp != clk->temp)) {
-			nvkm_pmu_elpg_disallow(clk->subdev.device->pmu);
 			ret = nvkm_cstate_prog(clk, pstatee, cstate);
-			nvkm_pmu_elpg_allow(clk->subdev.device->pmu);
 			if (ret) {
 				nvkm_error(subdev,
 					   "error setting cstate %d: %d\n",

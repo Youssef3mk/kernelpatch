@@ -426,13 +426,20 @@ nouveau_debugfs_elpg_get(struct seq_file *m, void *data)
 {
 	struct drm_device *drm = m->private;
 	struct nouveau_drm *nouveau = nouveau_drm(drm);
-	struct nvkm_device *device = nvxx_device(nouveau);
-	struct nvkm_pmu *pmu = device ? device->pmu : NULL;
-	u32 pmu_state = 0, hw_stat = 0;
-	int ret;
+	struct nvkm_pmu *pmu = nvxx_device(nouveau)->pmu;
+	static const struct {
+		int id;
+		const char *name;
+	} engines[] = {
+		{ NVKM_PMU_ELPG_GR, "gr" },
+		{ NVKM_PMU_ELPG_MS, "ms" },
+	};
+	int i, ret;
 
-	if (!pmu)
-		return -ENODEV;
+	if (!pmu || !nvkm_pmu_elpg_enabled(pmu)) {
+		seq_puts(m, "elpg: disabled\n");
+		return 0;
+	}
 
 	ret = pm_runtime_get_sync(drm->dev);
 	if (ret < 0 && ret != -EACCES) {
@@ -440,41 +447,16 @@ nouveau_debugfs_elpg_get(struct seq_file *m, void *data)
 		return ret;
 	}
 
-	seq_printf(m, "supported: %d\n", pmu->elpg.supported);
-	seq_printf(m, "enabled: %d\n", pmu->elpg.enabled);
-	seq_printf(m, "initialized: %d\n", pmu->elpg.initialized);
-	seq_printf(m, "refcnt: %d\n", pmu->elpg.refcnt);
+	seq_printf(m, "ext_fw: active (gr_bound=%d)\n", pmu->elpg.gr_bound);
+	for (i = 0; i < ARRAY_SIZE(engines); i++) {
+		int id = engines[i].id;
+		u32 pg_stat = 0, idle_cnt = 0, intr_stat = 0;
 
-	if (pmu->elpg.initialized) {
-		if (!nvkm_pmu_elpg_stat(pmu, &pmu_state, &hw_stat)) {
-			seq_printf(m, "pmu_allowed: %u\n", pmu_state & 1);
-			seq_printf(m, "pmu_gated: %u\n", (pmu_state >> 1) & 1);
-			seq_printf(m, "pmu_hw_gated: %u\n", (pmu_state >> 2) & 1);
-			seq_printf(m, "pmu_ms_allowed: %u\n", (pmu_state >> 3) & 1);
-			seq_printf(m, "pmu_ms_gated: %u\n", (pmu_state >> 4) & 1);
-			seq_printf(m, "pmu_abort_cnt: %u\n", pmu_state >> 8);
-			seq_printf(m, "pmu_gate_cnt: %u\n", hw_stat);
-		}
-		seq_printf(m, "pg_stat0: 0x%08x\n", nvkm_rd32(device, 0x10aaa8));
-		seq_printf(m, "pg_idlefilth0: 0x%08x\n", nvkm_rd32(device, 0x10a6c0));
-		seq_printf(m, "pg_ppuidlefilth0: 0x%08x\n", nvkm_rd32(device, 0x10a6e8));
-		seq_printf(m, "pg_idle_cnt0: 0x%08x\n", nvkm_rd32(device, 0x10a710));
-		seq_printf(m, "pg_intren0: 0x%08x\n", nvkm_rd32(device, 0x10a760));
-		seq_printf(m, "pg_intrstat0: 0x%08x\n", nvkm_rd32(device, 0x10aa80));
-		seq_printf(m, "pg_psw_ctrl: 0x%08x\n", nvkm_rd32(device, 0x10a790));
-		seq_printf(m, "idle_status0: 0x%08x\n", nvkm_rd32(device, 0x10a500));
-		seq_printf(m, "idle_mask_supp0: 0x%08x 0x%08x\n",
-			   nvkm_rd32(device, 0x10a9f0),
-			   nvkm_rd32(device, 0x10a9f4));
-		seq_printf(m, "idle_ctrl_supp0: 0x%08x\n", nvkm_rd32(device, 0x10aa30));
-		seq_printf(m, "pgraph_status: 0x%08x\n", nvkm_rd32(device, 0x400700));
-		seq_printf(m, "fecs_idle: 0x%08x gpccs_idle: 0x%08x\n",
-			   nvkm_rd32(device, 0x40910c),
-			   nvkm_rd32(device, 0x41a10c));
-		seq_printf(m, "pg_stat4: 0x%08x\n", nvkm_rd32(device, 0x10aab8));
-		seq_printf(m, "pg_idlefilth4: 0x%08x\n", nvkm_rd32(device, 0x10a6d0));
-		seq_printf(m, "counter6_gr_ce: 0x%08x\n", nvkm_rd32(device, 0x10a568));
-		seq_printf(m, "counter7_total: 0x%08x\n", nvkm_rd32(device, 0x10a578));
+		nvkm_pmu_elpg_stat(pmu, id, &pg_stat, &idle_cnt, &intr_stat);
+		seq_printf(m, "%s: init=%d disallow=%d pg_stat=0x%08x idle_cnt=0x%08x intr_stat=0x%08x\n",
+			   engines[i].name, pmu->elpg.initialized[id],
+			   pmu->elpg.disallow_cnt[id], pg_stat, idle_cnt,
+			   intr_stat);
 	}
 
 	pm_runtime_mark_last_busy(drm->dev);
@@ -489,18 +471,36 @@ nouveau_debugfs_elpg_set(struct file *file, const char __user *ubuf,
 	struct seq_file *m = file->private_data;
 	struct drm_device *drm = m->private;
 	struct nouveau_drm *nouveau = nouveau_drm(drm);
-	struct nvkm_device *device = nvxx_device(nouveau);
-	struct nvkm_pmu *pmu = device ? device->pmu : NULL;
-	char buf[32];
+	struct nvkm_pmu *pmu = nvxx_device(nouveau)->pmu;
+	char buf[32] = {}, *cur;
+	int engine = NVKM_PMU_ELPG_GR;
+	bool allow;
 	int ret;
 
-	if (!pmu || !pmu->elpg.initialized)
+	if (!pmu || !nvkm_pmu_elpg_enabled(pmu))
 		return -ENODEV;
+
 	if (len >= sizeof(buf))
 		return -EINVAL;
+
 	if (copy_from_user(buf, ubuf, len))
 		return -EFAULT;
-	buf[len] = '\0';
+
+	cur = strstrip(buf);
+	if (!strncasecmp(cur, "gr ", 3)) {
+		engine = NVKM_PMU_ELPG_GR;
+		cur += 3;
+	} else if (!strncasecmp(cur, "ms ", 3)) {
+		engine = NVKM_PMU_ELPG_MS;
+		cur += 3;
+	}
+
+	if (!strcasecmp(cur, "allow"))
+		allow = true;
+	else if (!strcasecmp(cur, "disallow"))
+		allow = false;
+	else
+		return -EINVAL;
 
 	ret = pm_runtime_get_sync(drm->dev);
 	if (ret < 0 && ret != -EACCES) {
@@ -508,20 +508,11 @@ nouveau_debugfs_elpg_set(struct file *file, const char __user *ubuf,
 		return ret;
 	}
 
-	if (!strncmp(buf, "allow", 5))
-		ret = nvkm_pmu_elpg_allow(pmu);
-	else if (!strncmp(buf, "disallow", 8))
-		ret = nvkm_pmu_elpg_disallow(pmu);
-	else if (!strncmp(buf, "gate", 4))
-		ret = nvkm_pmu_elpg_gate(pmu);
-	else if (!strncmp(buf, "ungate", 6))
-		ret = nvkm_pmu_elpg_ungate(pmu);
-	else
-		ret = -EINVAL;
-
+	ret = allow ? nvkm_pmu_elpg_allow(pmu, engine) :
+		      nvkm_pmu_elpg_disallow(pmu, engine);
 	pm_runtime_mark_last_busy(drm->dev);
 	pm_runtime_put_autosuspend(drm->dev);
-	return ret ? ret : len;
+	return ret < 0 ? ret : len;
 }
 
 static int

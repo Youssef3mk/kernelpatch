@@ -2,9 +2,11 @@
 #ifndef __NVKM_PMU_MEMX_H__
 #define __NVKM_PMU_MEMX_H__
 #include "priv.h"
+#include <subdev/timer.h>
 
 struct nvkm_memx {
 	struct nvkm_pmu *pmu;
+	bool direct;
 	u32 base;
 	u32 size;
 	struct {
@@ -48,6 +50,15 @@ nvkm_memx_init(struct nvkm_pmu *pmu, struct nvkm_memx **pmemx)
 	u32 reply[2];
 	int ret;
 
+	if (!pmu->func->send) {
+		memx = *pmemx = kzalloc_obj(*memx);
+		if (!memx)
+			return -ENOMEM;
+		memx->pmu = pmu;
+		memx->direct = true;
+		return 0;
+	}
+
 	ret = nvkm_pmu_send(pmu, reply, PROC_MEMX, MEMX_MSG_INFO,
 			    MEMX_INFO_DATA, 0);
 	if (ret)
@@ -77,6 +88,11 @@ nvkm_memx_fini(struct nvkm_memx **pmemx, bool exec)
 	struct nvkm_device *device = subdev->device;
 	u32 finish, reply[2];
 
+	if (memx->direct) {
+		kfree(memx);
+		return 0;
+	}
+
 	/* flush the cache... */
 	memx_out(memx);
 
@@ -100,6 +116,10 @@ void
 nvkm_memx_wr32(struct nvkm_memx *memx, u32 addr, u32 data)
 {
 	nvkm_debug(&memx->pmu->subdev, "R[%06x] = %08x\n", addr, data);
+	if (memx->direct) {
+		nvkm_wr32(memx->pmu->subdev.device, addr, data);
+		return;
+	}
 	memx_cmd(memx, MEMX_WR32, 2, (u32[]){ addr, data });
 }
 
@@ -109,6 +129,14 @@ nvkm_memx_wait(struct nvkm_memx *memx,
 {
 	nvkm_debug(&memx->pmu->subdev, "R[%06x] & %08x == %08x, %d us\n",
 		   addr, mask, data, nsec);
+	if (memx->direct) {
+		struct nvkm_device *device = memx->pmu->subdev.device;
+		nvkm_msec(device, max(1U, DIV_ROUND_UP(nsec, 1000000U)),
+			if ((nvkm_rd32(device, addr) & mask) == data)
+				break;
+		);
+		return;
+	}
 	memx_cmd(memx, MEMX_WAIT, 4, (u32[]){ addr, mask, data, nsec });
 	memx_out(memx); /* fuc can't handle multiple */
 }
@@ -117,6 +145,10 @@ void
 nvkm_memx_nsec(struct nvkm_memx *memx, u32 nsec)
 {
 	nvkm_debug(&memx->pmu->subdev, "    DELAY = %d ns\n", nsec);
+	if (memx->direct) {
+		ndelay(nsec);
+		return;
+	}
 	memx_cmd(memx, MEMX_DELAY, 1, (u32[]){ nsec });
 	memx_out(memx); /* fuc can't handle multiple */
 }
@@ -149,6 +181,9 @@ nvkm_memx_wait_vblank(struct nvkm_memx *memx)
 		nvkm_debug(subdev, "WAIT VBLANK !NO ACTIVE HEAD\n");
 		return;
 	}
+
+	if (memx->direct)
+		return;
 
 	nvkm_debug(subdev, "WAIT VBLANK HEAD%d\n", head_sync);
 	memx_cmd(memx, MEMX_VBLANK, 1, (u32[]){ head_sync });
@@ -192,6 +227,8 @@ void
 nvkm_memx_block(struct nvkm_memx *memx)
 {
 	nvkm_debug(&memx->pmu->subdev, "   HOST BLOCKED\n");
+	if (memx->direct)
+		return;
 	memx_cmd(memx, MEMX_ENTER, 0, NULL);
 }
 
@@ -199,6 +236,8 @@ void
 nvkm_memx_unblock(struct nvkm_memx *memx)
 {
 	nvkm_debug(&memx->pmu->subdev, "   HOST UNBLOCKED\n");
+	if (memx->direct)
+		return;
 	memx_cmd(memx, MEMX_LEAVE, 0, NULL);
 }
 #endif

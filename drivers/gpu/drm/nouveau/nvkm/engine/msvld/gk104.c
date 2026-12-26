@@ -23,14 +23,18 @@
  */
 #include "priv.h"
 
+#include <subdev/pmu.h>
 #include <nvif/class.h>
 
 static void
 nve4_msvld_init(struct nvkm_falcon *msvld)
 {
 	struct nvkm_device *device = msvld->engine.subdev.device;
+
+	nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_MS);
 	nvkm_wr32(device, 0x084010, 0x0000ffd2);
 	nvkm_wr32(device, 0x08401c, 0x0000fff2);
+	nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_MS);
 }
 
 static const struct nvkm_falcon_func
