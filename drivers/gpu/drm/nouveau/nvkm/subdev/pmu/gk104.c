@@ -623,6 +623,7 @@ gk104_pmu_ext_fini(struct nvkm_pmu *pmu)
 
 	cancel_work_sync(&pmu->ext.pg_work);
 
+	mutex_lock(&pmu->elpg.mutex);
 	if (pmu->elpg.initialized[NVKM_PMU_ELPG_GR] && pmu->elpg.gr_bound &&
 	    pmu->elpg.disallow_cnt[NVKM_PMU_ELPG_GR] == 0)
 		gk104_pmu_ext_elpg_disallow(pmu, NVKM_PMU_ELPG_GR);
@@ -632,6 +633,7 @@ gk104_pmu_ext_fini(struct nvkm_pmu *pmu)
 
 	pmu->elpg.initialized[NVKM_PMU_ELPG_GR] = false;
 	pmu->elpg.initialized[NVKM_PMU_ELPG_MS] = false;
+	mutex_unlock(&pmu->elpg.mutex);
 
 	nvkm_wr32(device, 0x10a014, 0x0000ffff);
 	flush_work(&pmu->recv.work);

@@ -88,11 +88,22 @@ gf100_gr_zbc_color_get(struct gf100_gr *gr, int format,
 	if (zbc < 0)
 		return zbc;
 
-	memcpy(gr->zbc_color[zbc].ds, ds, sizeof(gr->zbc_color[zbc].ds));
-	memcpy(gr->zbc_color[zbc].l2, l2, sizeof(gr->zbc_color[zbc].l2));
-	gr->zbc_color[zbc].format = format;
-	nvkm_ltc_zbc_color_get(ltc, zbc, l2);
-	gr->func->zbc->clear_color(gr, zbc);
+	{
+		struct nvkm_device *device = gr->base.engine.subdev.device;
+		int ret;
+
+		ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
+		if (ret) {
+			nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
+			return ret;
+		}
+		memcpy(gr->zbc_color[zbc].ds, ds, sizeof(gr->zbc_color[zbc].ds));
+		memcpy(gr->zbc_color[zbc].l2, l2, sizeof(gr->zbc_color[zbc].l2));
+		gr->zbc_color[zbc].format = format;
+		nvkm_ltc_zbc_color_get(ltc, zbc, l2);
+		gr->func->zbc->clear_color(gr, zbc);
+		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
+	}
 	return zbc;
 }
 
@@ -133,11 +144,22 @@ gf100_gr_zbc_depth_get(struct gf100_gr *gr, int format,
 	if (zbc < 0)
 		return zbc;
 
-	gr->zbc_depth[zbc].format = format;
-	gr->zbc_depth[zbc].ds = ds;
-	gr->zbc_depth[zbc].l2 = l2;
-	nvkm_ltc_zbc_depth_get(ltc, zbc, l2);
-	gr->func->zbc->clear_depth(gr, zbc);
+	{
+		struct nvkm_device *device = gr->base.engine.subdev.device;
+		int ret;
+
+		ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
+		if (ret) {
+			nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
+			return ret;
+		}
+		gr->zbc_depth[zbc].format = format;
+		gr->zbc_depth[zbc].ds = ds;
+		gr->zbc_depth[zbc].l2 = l2;
+		nvkm_ltc_zbc_depth_get(ltc, zbc, l2);
+		gr->func->zbc->clear_depth(gr, zbc);
+		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
+	}
 	return zbc;
 }
 
@@ -438,16 +460,22 @@ gf100_gr_chan_new(struct nvkm_gr *base, struct nvkm_chan *fifoch,
 	}
 
 	/* Generate golden context image. */
-	mutex_lock(&gr->fecs.mutex);
-	if (gr->data == NULL) {
-		ret = gf100_grctx_generate(gr, chan, fifoch->inst);
+	if (READ_ONCE(gr->data) == NULL) {
+		ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
+		if (ret) {
+			nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
+			return ret;
+		}
+		mutex_lock(&gr->fecs.mutex);
+		if (gr->data == NULL)
+			ret = gf100_grctx_generate(gr, chan, fifoch->inst);
+		mutex_unlock(&gr->fecs.mutex);
+		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
 		if (ret) {
 			nvkm_error(&base->engine.subdev, "failed to construct context\n");
-			mutex_unlock(&gr->fecs.mutex);
 			return ret;
 		}
 	}
-	mutex_unlock(&gr->fecs.mutex);
 
 	/* allocate memory for a "mmio list" buffer that's used by the HUB
 	 * fuc to modify some per-context register settings on first load
