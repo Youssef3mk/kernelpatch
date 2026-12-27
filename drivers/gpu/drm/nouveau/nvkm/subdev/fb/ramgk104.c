@@ -1339,6 +1339,7 @@ gk104_ram_prog(struct nvkm_ram *base)
 	struct gk104_ramfuc *fuc = &ram->fuc;
 	struct nvkm_device *device = ram->base.fb->subdev.device;
 	struct nvkm_ram_data *next = ram->base.next;
+	int ret;
 
 	if (!nvkm_boolopt(device->cfgopt, "NvMemExec", true)) {
 		ram_exec(fuc, false);
@@ -1347,7 +1348,9 @@ gk104_ram_prog(struct nvkm_ram *base)
 
 	gk104_ram_prog_0(ram, 1000);
 	gk104_ram_wait_vblank(ram);
-	ram_exec(fuc, true);
+	ret = ram_exec(fuc, true);
+	if (ret)
+		return ret;
 	gk104_ram_prog_0(ram, next->freq);
 
 	return (ram->base.next == &ram->base.xition);

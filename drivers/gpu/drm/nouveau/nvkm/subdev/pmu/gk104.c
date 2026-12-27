@@ -117,6 +117,10 @@ gk104_pmu_pgob(struct nvkm_pmu *pmu, bool enable)
 #define GK104_PMU_DATA_RES_SIZE	0x173c
 #define GK104_PMU_ARGS_OFF	0x5fc4
 
+#define GK104_PMU_UNIT_SEQ	0x02
+#define GK104_PMU_SEQ_DMEM_OFF	0x5820
+#define GK104_PMU_SEQ_DMEM_MAX	0x07a0
+
 #define GK104_PMU_UNIT_PG	0x03
 #define GK104_PMU_PG_CMD_ELPG	0x00
 #define GK104_PMU_PG_CMD_BUF	0x01
@@ -182,20 +186,116 @@ struct gk104_pmu_pg_event {
 	u8 status[3];
 } __packed;
 
+struct gk104_pmu_seq_cmd {
+	struct nvfw_falcon_cmd hdr;
+	u32 cmd_type;
+	u32 script_size;
+	u32 script_dmem;
+	u32 zero0[3];
+	u32 reg_size;
+	u32 reg_dmem;
+	u32 zero1[3];
+} __packed;
+
+static int
+gk104_pmu_ext_seq_cb(void *priv, struct nvfw_falcon_msg *hdr)
+{
+	return (hdr->size == 12) ? 0 : -EIO;
+}
+
+static int
+gk104_pmu_ext_seq_exec(struct nvkm_pmu *pmu, const u32 *script, u32 size_bytes)
+{
+	struct nvkm_subdev *subdev = &pmu->subdev;
+	struct nvkm_device *device = subdev->device;
+	struct gk104_pmu_seq_cmd cmd = {
+		.hdr.unit_id = GK104_PMU_UNIT_SEQ,
+		.hdr.size = sizeof(cmd),
+		.cmd_type = 0,
+		.script_size = size_bytes,
+		.script_dmem = GK104_PMU_SEQ_DMEM_OFF,
+	};
+	u32 i;
+	int ret;
+
+	if (!size_bytes || size_bytes > GK104_PMU_SEQ_DMEM_MAX)
+		return -ENOSPC;
+
+	if (nvkm_boolopt(device->cfgopt, "NvPmSeqDryRun", false)) {
+		nvkm_info(subdev, "SEQ dry-run (%u bytes):\n", size_bytes);
+		for (i = 0; i < size_bytes / 4; i++)
+			nvkm_info(subdev, "  [%03x] %08x\n", i * 4, script[i]);
+		return -EOPNOTSUPP;
+	}
+
+	if (!pmu->initmsg_received)
+		return -EAGAIN;
+
+	mutex_lock(&pmu->send.mutex);
+	do {
+		nvkm_wr32(device, 0x10a580, 0x00000003);
+	} while (nvkm_rd32(device, 0x10a580) != 0x00000003);
+	ret = nvkm_falcon_pio_wr(&pmu->falcon, (const u8 *)script, 0, 0, DMEM,
+				 GK104_PMU_SEQ_DMEM_OFF, size_bytes, 0, false);
+	nvkm_wr32(device, 0x10a580, 0x00000000);
+	mutex_unlock(&pmu->send.mutex);
+	if (ret)
+		return ret;
+
+	return nvkm_falcon_cmdq_send(pmu->hpq, &cmd.hdr,
+				     gk104_pmu_ext_seq_cb, pmu,
+				     msecs_to_jiffies(2000));
+}
+
+struct gk104_pmu_pg_reply_ctx {
+	u8 cmd_type;
+	u8 engine_id;
+	u16 param;
+};
+
 static int
 gk104_pmu_ext_pg_cb(void *priv, struct nvfw_falcon_msg *hdr)
 {
-	return 0;
+	struct gk104_pmu_pg_reply_ctx *ctx = priv;
+	u32 *words = (u32 *)(hdr + 1);
+
+	switch (ctx->cmd_type) {
+	case GK104_PMU_PG_CMD_AELPG:
+		return (hdr->size == 4) ? 0 : -EIO;
+	case GK104_PMU_PG_CMD_ELPG:
+		if (hdr->size != 16)
+			return -EIO;
+		if ((words[0] & 0xff) != GK104_PMU_PG_CMD_ELPG ||
+		    ((words[0] >> 16) & 0xff) != ctx->param)
+			return -EIO;
+		return 0;
+	case GK104_PMU_PG_CMD_BUF:
+		if (hdr->size != 8)
+			return -EIO;
+		if (words[0] != (((u32)ctx->param << 16) |
+				 ((u32)ctx->engine_id << 8) |
+				 GK104_PMU_PG_CMD_BUF))
+			return -EIO;
+		return 0;
+	case GK104_PMU_PG_CMD_STAT:
+		return (hdr->size == 12) ? 0 : -EIO;
+	default:
+		return -EINVAL;
+	}
 }
 
 static void
 gk104_pmu_ext_event(void *priv, struct nvfw_falcon_msg *hdr)
 {
 	struct nvkm_pmu *pmu = priv;
+	struct gk104_pmu_pg_event *ev =
+		container_of(hdr, typeof(*ev), hdr);
 
-	if (hdr->unit_id == GK104_PMU_UNIT_PG) {
-		complete_all(&pmu->elpg.disallow_done[NVKM_PMU_ELPG_GR]);
-		complete_all(&pmu->elpg.disallow_done[NVKM_PMU_ELPG_MS]);
+	if (hdr->unit_id == GK104_PMU_UNIT_PG && hdr->size >= sizeof(*ev)) {
+		u8 engine = ev->status[1];
+
+		if (engine < ARRAY_SIZE(pmu->elpg.disallow_done))
+			complete_all(&pmu->elpg.disallow_done[engine]);
 	}
 }
 
@@ -209,9 +309,14 @@ gk104_pmu_ext_pg_cmd(struct nvkm_pmu *pmu, u8 cmd_type, u8 engine_id, u8 sub_cmd
 		.engine_id = engine_id,
 		.sub_cmd = sub_cmd,
 	};
+	struct gk104_pmu_pg_reply_ctx ctx = {
+		.cmd_type = cmd_type,
+		.engine_id = engine_id,
+		.param = sub_cmd,
+	};
 
 	return nvkm_falcon_cmdq_send(pmu->hpq, &cmd.hdr,
-				     gk104_pmu_ext_pg_cb, pmu,
+				     gk104_pmu_ext_pg_cb, &ctx,
 				     msecs_to_jiffies(2000));
 }
 
@@ -229,9 +334,14 @@ gk104_pmu_ext_pg_buf_load(struct nvkm_pmu *pmu, u8 engine_id, u16 buf_idx,
 		.dma_addr_hi = upper_32_bits(addr),
 		.mem_desc = mem_desc,
 	};
+	struct gk104_pmu_pg_reply_ctx ctx = {
+		.cmd_type = GK104_PMU_PG_CMD_BUF,
+		.engine_id = engine_id,
+		.param = buf_idx,
+	};
 
 	return nvkm_falcon_cmdq_send(pmu->hpq, &cmd.hdr,
-				     gk104_pmu_ext_pg_cb, pmu,
+				     gk104_pmu_ext_pg_cb, &ctx,
 				     msecs_to_jiffies(2000));
 }
 
@@ -246,9 +356,12 @@ gk104_pmu_ext_pg_aelpg(struct nvkm_pmu *pmu, u16 sub_cmd, u32 d0, u32 d1, u32 d2
 		.sub_cmd = sub_cmd,
 		.data = { d0, d1, d2 },
 	};
+	struct gk104_pmu_pg_reply_ctx ctx = {
+		.cmd_type = GK104_PMU_PG_CMD_AELPG,
+	};
 
 	return nvkm_falcon_cmdq_send(pmu->hpq, &cmd.hdr,
-				     gk104_pmu_ext_pg_cb, pmu,
+				     gk104_pmu_ext_pg_cb, &ctx,
 				     msecs_to_jiffies(2000));
 }
 
@@ -284,35 +397,63 @@ gk104_pmu_ext_pg_work(struct work_struct *work)
 	struct nvkm_subdev *subdev = &pmu->subdev;
 	struct nvkm_device *device = subdev->device;
 	u64 surf = pmu->ext.surf_vma->addr;
-	int ret;
+	int gr_ret, ms_ret;
 
 	/* Replicate 390 PG init order (mmiotrace_new2.log 443225..2176620). */
-	gk104_pmu_ext_pg_aelpg(pmu, 0x05, 0x2, 0, 0);
-	gk104_pmu_ext_pg_aelpg(pmu, 0x00, 0x3ee6, 0, 0);
-
-	ret = gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_ELPG,
-				   NVKM_PMU_ELPG_GR, GK104_PMU_ELPG_INIT);
-	if (ret) {
-		nvkm_warn(subdev, "GR ELPG init failed: %d\n", ret);
-	} else {
-		gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_STAT,
-				     NVKM_PMU_ELPG_GR, 0x03);
-		nvkm_wr32(device, 0x10a6c0, 0x015a11c0);
-		nvkm_wr32(device, 0x10a6e8, 0x134fd900);
-		gk104_pmu_ext_pg_aelpg(pmu, 0x08, 0x0, 0x3ee6, 0);
-		gk104_pmu_ext_pg_aelpg(pmu, 0x01, 0x0, 0x0, 0x512f);
+	if (gk104_pmu_ext_pg_aelpg(pmu, 0x05, 0x2, 0, 0) ||
+	    gk104_pmu_ext_pg_aelpg(pmu, 0x00, 0x3ee6, 0, 0)) {
+		nvkm_warn(subdev, "AELPG pre-init failed; ELPG disabled\n");
+		return;
 	}
 
-	if (gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_ELPG,
-				 NVKM_PMU_ELPG_MS, GK104_PMU_ELPG_INIT)) {
-		nvkm_warn(subdev, "MS ELPG init failed\n");
+	gr_ret = gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_ELPG,
+				      NVKM_PMU_ELPG_GR, GK104_PMU_ELPG_INIT);
+	if (gr_ret) {
+		nvkm_warn(subdev, "GR ELPG init failed: %d\n", gr_ret);
 	} else {
-		gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_STAT,
-				     NVKM_PMU_ELPG_MS, 0x03);
+		gr_ret = gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_STAT,
+					      NVKM_PMU_ELPG_GR, 0x00);
+		nvkm_wr32(device, 0x10a6c0, 0x015a11c0);
+		nvkm_wr32(device, 0x10a6e8, 0x134fd900);
+		if (!gr_ret)
+			gr_ret = gk104_pmu_ext_pg_aelpg(pmu, 0x08, 0x0, 0x3ee6, 0);
+		if (!gr_ret)
+			gr_ret = gk104_pmu_ext_pg_aelpg(pmu, 0x01, 0x0, 0x0, 0x512f);
+		if (gr_ret)
+			nvkm_warn(subdev, "GR ELPG setup failed: %d\n", gr_ret);
+	}
+
+	ms_ret = gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_ELPG,
+				      NVKM_PMU_ELPG_MS, GK104_PMU_ELPG_INIT);
+	if (ms_ret) {
+		nvkm_warn(subdev, "MS ELPG init failed: %d\n", ms_ret);
+	} else {
+		ms_ret = gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_STAT,
+					      NVKM_PMU_ELPG_MS, 0x00);
 		nvkm_wr32(device, 0x10a6d0, 0x00007e90);
 		nvkm_wr32(device, 0x10a6f8, 0x134fd900);
-		gk104_pmu_ext_pg_aelpg(pmu, 0x08, 0x4, 0x112f, 0);
+		if (!ms_ret)
+			ms_ret = gk104_pmu_ext_pg_aelpg(pmu, 0x08, 0x4, 0x112f, 0);
+		if (ms_ret)
+			nvkm_warn(subdev, "MS ELPG setup failed: %d\n", ms_ret);
+	}
 
+	/* Program PMU idle counters (mmiotrace_new2.log 443948..443975). */
+	nvkm_wr32(device, 0x10a504, 0x00000020);
+	nvkm_wr32(device, 0x10a50c, 0x00000002);
+	nvkm_wr32(device, 0x10a514, 0x00020070);
+	nvkm_wr32(device, 0x10a51c, 0x00000002);
+	nvkm_wr32(device, 0x10a534, 0x00380001);
+	nvkm_wr32(device, 0x10a53c, 0x00000002);
+	nvkm_wr32(device, 0x10a544, 0x00000080);
+	nvkm_wr32(device, 0x10a54c, 0x00000002);
+	nvkm_wr32(device, 0x10a554, 0x20000000);
+	nvkm_wr32(device, 0x10a55c, 0x00000002);
+	nvkm_wr32(device, 0x10a564, 0x00020000);
+	nvkm_wr32(device, 0x10a56c, 0x00000002);
+	nvkm_wr32(device, 0x10a57c, 0x00000003);
+
+	if (!ms_ret) {
 		mutex_lock(&pmu->elpg.mutex);
 		pmu->elpg.initialized[NVKM_PMU_ELPG_MS] = true;
 		if (pmu->elpg.disallow_cnt[NVKM_PMU_ELPG_MS] == 0)
@@ -320,16 +461,16 @@ gk104_pmu_ext_pg_work(struct work_struct *work)
 		mutex_unlock(&pmu->elpg.mutex);
 	}
 
-	if (!ret) {
-		ret = gk104_pmu_ext_pg_buf_load(pmu, NVKM_PMU_ELPG_GR, 1,
-						surf + GK104_PMU_ENG_BUF1_OFF,
-						GK104_PMU_ENG_BUF1_DESC);
-		if (!ret)
-			ret = gk104_pmu_ext_pg_buf_load(pmu, NVKM_PMU_ELPG_GR, 2,
-							surf + GK104_PMU_ENG_BUF2_OFF,
-							GK104_PMU_ENG_BUF2_DESC);
-		if (ret) {
-			nvkm_warn(subdev, "GR ENG_BUF_LOAD failed: %d\n", ret);
+	if (!gr_ret) {
+		gr_ret = gk104_pmu_ext_pg_buf_load(pmu, NVKM_PMU_ELPG_GR, 1,
+						   surf + GK104_PMU_ENG_BUF1_OFF,
+						   GK104_PMU_ENG_BUF1_DESC);
+		if (!gr_ret)
+			gr_ret = gk104_pmu_ext_pg_buf_load(pmu, NVKM_PMU_ELPG_GR, 2,
+							   surf + GK104_PMU_ENG_BUF2_OFF,
+							   GK104_PMU_ENG_BUF2_DESC);
+		if (gr_ret) {
+			nvkm_warn(subdev, "GR ENG_BUF_LOAD failed: %d\n", gr_ret);
 			return;
 		}
 
@@ -602,6 +743,8 @@ gk104_pmu_ext_init(struct nvkm_pmu *pmu)
 	nvkm_wr32(device, 0x10a010, 0x000000e0);
 	nvkm_wr32(device, 0x10a104, GK104_PMU_BOOT_VEC);
 	nvkm_wr32(device, 0x10a100, 0x00000002);
+	nvkm_wr32(device, 0x10a8f0, 0x00000d11);
+	nvkm_wr32(device, 0x10a8f0, 0x00000d01);
 
 	return 0;
 }
@@ -627,6 +770,7 @@ gk104_pmu_ext = {
 	.pgob = gk104_pmu_pgob,
 	.elpg_allow = gk104_pmu_ext_elpg_allow,
 	.elpg_disallow = gk104_pmu_ext_elpg_disallow,
+	.seq_exec = gk104_pmu_ext_seq_exec,
 };
 
 MODULE_FIRMWARE("nvidia/gk104/pmu/image.bin");

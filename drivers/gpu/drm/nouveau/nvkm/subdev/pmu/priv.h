@@ -32,6 +32,7 @@ struct nvkm_pmu_func {
 	void (*pgob)(struct nvkm_pmu *, bool);
 	int (*elpg_allow)(struct nvkm_pmu *, int engine);
 	int (*elpg_disallow)(struct nvkm_pmu *, int engine);
+	int (*seq_exec)(struct nvkm_pmu *, const u32 *script, u32 size_bytes);
 };
 
 extern const struct nvkm_falcon_func gt215_pmu_flcn;

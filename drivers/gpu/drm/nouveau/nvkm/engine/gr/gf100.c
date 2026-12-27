@@ -1974,12 +1974,19 @@ gf100_gr_init_ctxctl_int(struct gf100_gr *gr)
 int
 gf100_gr_init_ctxctl(struct gf100_gr *gr)
 {
+	struct nvkm_subdev *subdev = &gr->base.engine.subdev;
+	struct nvkm_device *device = subdev->device;
 	int ret;
 
 	if (gr->firmware)
 		ret = gf100_gr_init_ctxctl_ext(gr);
-	else
+	else {
+		if (device->chipset == 0xe4 &&
+		    nvkm_pmu_elpg_enabled(device->pmu))
+			nvkm_warn(subdev,
+				  "GR ELPG requires NvGrUseFW=1; GR ELPG disabled\n");
 		ret = gf100_gr_init_ctxctl_int(gr);
+	}
 
 	return ret;
 }

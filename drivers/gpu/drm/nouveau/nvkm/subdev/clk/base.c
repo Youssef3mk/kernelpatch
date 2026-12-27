@@ -362,6 +362,15 @@ nvkm_pstate_prog(struct nvkm_clk *clk, int pstatei)
 	if (!pstate)
 		return -EINVAL;
 
+	if (fb && fb->ram && fb->ram->func->calc &&
+	    nvkm_pmu_elpg_enabled(subdev->device->pmu) &&
+	    !nvkm_boolopt(subdev->device->cfgopt, "NvPmSeqMemReclock", false) &&
+	    !nvkm_boolopt(subdev->device->cfgopt, "NvPmSeqDryRun", false)) {
+		nvkm_warn(subdev,
+			  "memory reclocking disabled while external PMU firmware is active\n");
+		return -EOPNOTSUPP;
+	}
+
 	ret = nvkm_pmu_elpg_disallow(subdev->device->pmu, NVKM_PMU_ELPG_GR);
 	if (ret) {
 		nvkm_pmu_elpg_allow(subdev->device->pmu, NVKM_PMU_ELPG_GR);
