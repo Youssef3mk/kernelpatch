@@ -397,7 +397,12 @@ gk104_pmu_ext_pg_work(struct work_struct *work)
 	struct nvkm_subdev *subdev = &pmu->subdev;
 	struct nvkm_device *device = subdev->device;
 	u64 surf = pmu->ext.surf_vma->addr;
-	int gr_ret, ms_ret;
+	bool en_gr = nvkm_boolopt(device->cfgopt, "NvPmElpgGr", true);
+	bool en_ms = nvkm_boolopt(device->cfgopt, "NvPmElpgMs", true);
+	int gr_ret = -ENODEV, ms_ret = -ENODEV;
+
+	if (!en_gr && !en_ms)
+		return;
 
 	/* Replicate 390 PG init order (mmiotrace_new2.log 443225..2176620). */
 	if (gk104_pmu_ext_pg_aelpg(pmu, 0x05, 0x2, 0, 0) ||
@@ -406,36 +411,47 @@ gk104_pmu_ext_pg_work(struct work_struct *work)
 		return;
 	}
 
-	gr_ret = gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_ELPG,
-				      NVKM_PMU_ELPG_GR, GK104_PMU_ELPG_INIT);
-	if (gr_ret) {
-		nvkm_warn(subdev, "GR ELPG init failed: %d\n", gr_ret);
-	} else {
-		gr_ret = gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_STAT,
-					      NVKM_PMU_ELPG_GR, 0x00);
-		nvkm_wr32(device, 0x10a6c0, 0x015a11c0);
-		nvkm_wr32(device, 0x10a6e8, 0x134fd900);
-		if (!gr_ret)
-			gr_ret = gk104_pmu_ext_pg_aelpg(pmu, 0x08, 0x0, 0x3ee6, 0);
-		if (!gr_ret)
-			gr_ret = gk104_pmu_ext_pg_aelpg(pmu, 0x01, 0x0, 0x0, 0x512f);
-		if (gr_ret)
-			nvkm_warn(subdev, "GR ELPG setup failed: %d\n", gr_ret);
+	if (en_gr) {
+		gr_ret = gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_ELPG,
+					      NVKM_PMU_ELPG_GR,
+					      GK104_PMU_ELPG_INIT);
+		if (gr_ret) {
+			nvkm_warn(subdev, "GR ELPG init failed: %d\n", gr_ret);
+		} else {
+			gr_ret = gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_STAT,
+						      NVKM_PMU_ELPG_GR, 0x00);
+			nvkm_wr32(device, 0x10a6c0, 0x015a11c0);
+			nvkm_wr32(device, 0x10a6e8, 0x134fd900);
+			if (!gr_ret)
+				gr_ret = gk104_pmu_ext_pg_aelpg(pmu, 0x08, 0x0,
+								0x3ee6, 0);
+			if (!gr_ret)
+				gr_ret = gk104_pmu_ext_pg_aelpg(pmu, 0x01, 0x0,
+								0x0, 0x512f);
+			if (gr_ret)
+				nvkm_warn(subdev, "GR ELPG setup failed: %d\n",
+					  gr_ret);
+		}
 	}
 
-	ms_ret = gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_ELPG,
-				      NVKM_PMU_ELPG_MS, GK104_PMU_ELPG_INIT);
-	if (ms_ret) {
-		nvkm_warn(subdev, "MS ELPG init failed: %d\n", ms_ret);
-	} else {
-		ms_ret = gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_STAT,
-					      NVKM_PMU_ELPG_MS, 0x00);
-		nvkm_wr32(device, 0x10a6d0, 0x00007e90);
-		nvkm_wr32(device, 0x10a6f8, 0x134fd900);
-		if (!ms_ret)
-			ms_ret = gk104_pmu_ext_pg_aelpg(pmu, 0x08, 0x4, 0x112f, 0);
-		if (ms_ret)
-			nvkm_warn(subdev, "MS ELPG setup failed: %d\n", ms_ret);
+	if (en_ms) {
+		ms_ret = gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_ELPG,
+					      NVKM_PMU_ELPG_MS,
+					      GK104_PMU_ELPG_INIT);
+		if (ms_ret) {
+			nvkm_warn(subdev, "MS ELPG init failed: %d\n", ms_ret);
+		} else {
+			ms_ret = gk104_pmu_ext_pg_cmd(pmu, GK104_PMU_PG_CMD_STAT,
+						      NVKM_PMU_ELPG_MS, 0x00);
+			nvkm_wr32(device, 0x10a6d0, 0x00007e90);
+			nvkm_wr32(device, 0x10a6f8, 0x134fd900);
+			if (!ms_ret)
+				ms_ret = gk104_pmu_ext_pg_aelpg(pmu, 0x08, 0x4,
+								0x112f, 0);
+			if (ms_ret)
+				nvkm_warn(subdev, "MS ELPG setup failed: %d\n",
+					  ms_ret);
+		}
 	}
 
 	/* Program PMU idle counters (mmiotrace_new2.log 443948..443975). */
