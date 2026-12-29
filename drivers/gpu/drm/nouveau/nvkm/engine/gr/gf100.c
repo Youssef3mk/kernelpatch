@@ -88,22 +88,11 @@ gf100_gr_zbc_color_get(struct gf100_gr *gr, int format,
 	if (zbc < 0)
 		return zbc;
 
-	{
-		struct nvkm_device *device = gr->base.engine.subdev.device;
-		int ret;
-
-		ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
-		if (ret) {
-			nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
-			return ret;
-		}
-		memcpy(gr->zbc_color[zbc].ds, ds, sizeof(gr->zbc_color[zbc].ds));
-		memcpy(gr->zbc_color[zbc].l2, l2, sizeof(gr->zbc_color[zbc].l2));
-		gr->zbc_color[zbc].format = format;
-		nvkm_ltc_zbc_color_get(ltc, zbc, l2);
-		gr->func->zbc->clear_color(gr, zbc);
-		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
-	}
+	memcpy(gr->zbc_color[zbc].ds, ds, sizeof(gr->zbc_color[zbc].ds));
+	memcpy(gr->zbc_color[zbc].l2, l2, sizeof(gr->zbc_color[zbc].l2));
+	gr->zbc_color[zbc].format = format;
+	nvkm_ltc_zbc_color_get(ltc, zbc, l2);
+	gr->func->zbc->clear_color(gr, zbc);
 	return zbc;
 }
 
@@ -144,22 +133,11 @@ gf100_gr_zbc_depth_get(struct gf100_gr *gr, int format,
 	if (zbc < 0)
 		return zbc;
 
-	{
-		struct nvkm_device *device = gr->base.engine.subdev.device;
-		int ret;
-
-		ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
-		if (ret) {
-			nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
-			return ret;
-		}
-		gr->zbc_depth[zbc].format = format;
-		gr->zbc_depth[zbc].ds = ds;
-		gr->zbc_depth[zbc].l2 = l2;
-		nvkm_ltc_zbc_depth_get(ltc, zbc, l2);
-		gr->func->zbc->clear_depth(gr, zbc);
-		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
-	}
+	gr->zbc_depth[zbc].format = format;
+	gr->zbc_depth[zbc].ds = ds;
+	gr->zbc_depth[zbc].l2 = l2;
+	nvkm_ltc_zbc_depth_get(ltc, zbc, l2);
+	gr->func->zbc->clear_depth(gr, zbc);
 	return zbc;
 }
 
@@ -460,22 +438,16 @@ gf100_gr_chan_new(struct nvkm_gr *base, struct nvkm_chan *fifoch,
 	}
 
 	/* Generate golden context image. */
-	if (READ_ONCE(gr->data) == NULL) {
-		ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
-		if (ret) {
-			nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
-			return ret;
-		}
-		mutex_lock(&gr->fecs.mutex);
-		if (gr->data == NULL)
-			ret = gf100_grctx_generate(gr, chan, fifoch->inst);
-		mutex_unlock(&gr->fecs.mutex);
-		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
+	mutex_lock(&gr->fecs.mutex);
+	if (gr->data == NULL) {
+		ret = gf100_grctx_generate(gr, chan, fifoch->inst);
 		if (ret) {
 			nvkm_error(&base->engine.subdev, "failed to construct context\n");
+			mutex_unlock(&gr->fecs.mutex);
 			return ret;
 		}
 	}
+	mutex_unlock(&gr->fecs.mutex);
 
 	/* allocate memory for a "mmio list" buffer that's used by the HUB
 	 * fuc to modify some per-context register settings on first load
@@ -807,14 +779,7 @@ static int
 gf100_gr_fecs_start_ctxsw(struct nvkm_gr *base)
 {
 	struct gf100_gr *gr = gf100_gr(base);
-	struct nvkm_device *device = gr->base.engine.subdev.device;
-	int ret;
-
-	ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
-	if (ret) {
-		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
-		return ret;
-	}
+	int ret = 0;
 
 	mutex_lock(&gr->fecs.mutex);
 	if (!--gr->fecs.disable) {
@@ -822,7 +787,6 @@ gf100_gr_fecs_start_ctxsw(struct nvkm_gr *base)
 			gr->fecs.disable++;
 	}
 	mutex_unlock(&gr->fecs.mutex);
-	nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
 	return ret;
 }
 
@@ -830,14 +794,7 @@ static int
 gf100_gr_fecs_stop_ctxsw(struct nvkm_gr *base)
 {
 	struct gf100_gr *gr = gf100_gr(base);
-	struct nvkm_device *device = gr->base.engine.subdev.device;
-	int ret;
-
-	ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
-	if (ret) {
-		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
-		return ret;
-	}
+	int ret = 0;
 
 	mutex_lock(&gr->fecs.mutex);
 	if (!gr->fecs.disable++) {
@@ -845,7 +802,6 @@ gf100_gr_fecs_stop_ctxsw(struct nvkm_gr *base)
 			gr->fecs.disable--;
 	}
 	mutex_unlock(&gr->fecs.mutex);
-	nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
 	return ret;
 }
 
@@ -954,90 +910,23 @@ gf100_gr_fecs_discover_reglist_image_size(struct gf100_gr *gr, u32 *psize)
 static int
 gf100_gr_fecs_elpg_bind(struct gf100_gr *gr)
 {
-	struct nvkm_device *device = gr->base.engine.subdev.device;
-	static struct lock_class_key key;
-	u32 size, target, inst_val;
+	u32 size;
 	int ret;
 
 	ret = gf100_gr_fecs_discover_reglist_image_size(gr, &size);
 	if (ret)
 		return ret;
 
-	if (!gr->elpg_vma) {
-		u64 buf_size = ALIGN(size, 0x1000);
+	/*XXX: We need to allocate + map the above into PMU's inst block,
+	 *     which which means we probably need a proper PMU before we
+	 *     even bother.
+	 */
 
-		ret = nvkm_memory_new(device, NVKM_MEM_TARGET_INST, 0x1000,
-				      0x1000, true, &gr->elpg_inst);
-		if (ret)
-			goto err;
-
-		ret = nvkm_vmm_new(device, 0x08000000, 0x08000000, NULL, 0,
-				   &key, "gr_elpg", &gr->elpg_vmm);
-		if (ret)
-			goto err;
-
-		atomic_inc(&gr->elpg_vmm->engref[NVKM_ENGINE_GR]);
-
-		ret = nvkm_vmm_boot(gr->elpg_vmm);
-		if (ret)
-			goto err;
-
-		ret = nvkm_vmm_join(gr->elpg_vmm, gr->elpg_inst);
-		if (ret)
-			goto err;
-
-		ret = nvkm_memory_new(device, NVKM_MEM_TARGET_INST, buf_size,
-				      0x1000, true, &gr->elpg_buf);
-		if (ret)
-			goto err;
-
-		ret = nvkm_vmm_get(gr->elpg_vmm, 12, buf_size, &gr->elpg_vma);
-		if (ret)
-			goto err;
-
-		ret = nvkm_memory_map(gr->elpg_buf, 0, gr->elpg_vmm,
-				      gr->elpg_vma, NULL, 0);
-		if (ret)
-			goto err;
-	}
-
-	switch (nvkm_memory_target(gr->elpg_inst)) {
-	case NVKM_MEM_TARGET_HOST:
-		target = 2;
-		break;
-	case NVKM_MEM_TARGET_NCOH:
-		target = 3;
-		break;
-	default:
-		target = 0;
-		break;
-	}
-
-	inst_val = 0x80000000 | (target << 28) |
-		   (nvkm_memory_addr(gr->elpg_inst) >> 12);
-	ret = gf100_gr_fecs_set_reglist_bind_instance(gr, inst_val);
+	ret = gf100_gr_fecs_set_reglist_bind_instance(gr, 0);
 	if (ret)
 		return ret;
 
-	ret = gf100_gr_fecs_set_reglist_virtual_address(gr, gr->elpg_vma->addr);
-	if (ret)
-		return ret;
-
-	if (device->pmu)
-		device->pmu->elpg.gr_bound = true;
-	return 0;
-
-err:
-	if (gr->elpg_vmm) {
-		if (gr->elpg_vma)
-			nvkm_vmm_put(gr->elpg_vmm, &gr->elpg_vma);
-		if (gr->elpg_inst)
-			nvkm_vmm_part(gr->elpg_vmm, gr->elpg_inst);
-		nvkm_vmm_unref(&gr->elpg_vmm);
-	}
-	nvkm_memory_unref(&gr->elpg_buf);
-	nvkm_memory_unref(&gr->elpg_inst);
-	return ret;
+	return gf100_gr_fecs_set_reglist_virtual_address(gr, 0);
 }
 
 static int
@@ -1938,8 +1827,7 @@ gf100_gr_init_ctxctl_ext(struct gf100_gr *gr)
 	 *     have here show RM enabling it on Kepler/Turing, but none
 	 *     of the GPUs between those.  NVGPU decides this by PCIID.
 	 */
-	if (gr->base.engine.subdev.device->chipset == 0xe4 &&
-	    nvkm_pmu_elpg_enabled(gr->base.engine.subdev.device->pmu)) {
+	if (0) {
 		ret = gf100_gr_fecs_elpg_bind(gr);
 		if (ret)
 			return ret;
@@ -2002,19 +1890,12 @@ gf100_gr_init_ctxctl_int(struct gf100_gr *gr)
 int
 gf100_gr_init_ctxctl(struct gf100_gr *gr)
 {
-	struct nvkm_subdev *subdev = &gr->base.engine.subdev;
-	struct nvkm_device *device = subdev->device;
 	int ret;
 
 	if (gr->firmware)
 		ret = gf100_gr_init_ctxctl_ext(gr);
-	else {
-		if (device->chipset == 0xe4 &&
-		    nvkm_pmu_elpg_enabled(device->pmu))
-			nvkm_warn(subdev,
-				  "GR ELPG requires NvGrUseFW=1; GR ELPG disabled\n");
+	else
 		ret = gf100_gr_init_ctxctl_int(gr);
-	}
 
 	return ret;
 }
@@ -2195,7 +2076,6 @@ gf100_gr_init_(struct nvkm_gr *base)
 	struct nvkm_subdev *subdev = &base->engine.subdev;
 	struct nvkm_device *device = subdev->device;
 	bool reset = device->chipset == 0x137 || device->chipset == 0x138;
-	bool took_disallow = false;
 	int ret;
 
 	/* On certain GP107/GP108 boards, we trigger a weird issue where
@@ -2223,40 +2103,21 @@ gf100_gr_init_(struct nvkm_gr *base)
 	}
 
 	nvkm_pmu_pgob(gr->base.engine.subdev.device->pmu, false);
-	if (!gr->elpg_disallowed) {
-		ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
-		if (ret) {
-			nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
-			return ret;
-		}
-		took_disallow = true;
-	}
 
 	ret = nvkm_falcon_get(&gr->fecs.falcon, subdev);
 	if (ret)
-		goto err_elpg;
+		return ret;
 
 	ret = nvkm_falcon_get(&gr->gpccs.falcon, subdev);
 	if (ret)
-		goto err_fecs;
+		return ret;
 
 	ret = gr->func->init(gr);
 	if (ret)
-		goto err_gpccs;
+		return ret;
 
 	nvkm_inth_allow(&subdev->inth);
-	gr->elpg_disallowed = false;
-	nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
 	return 0;
-
-err_gpccs:
-	nvkm_falcon_put(&gr->gpccs.falcon, subdev);
-err_fecs:
-	nvkm_falcon_put(&gr->fecs.falcon, subdev);
-err_elpg:
-	if (took_disallow)
-		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
-	return ret;
 }
 
 static int
@@ -2264,15 +2125,7 @@ gf100_gr_fini(struct nvkm_gr *base, bool suspend)
 {
 	struct gf100_gr *gr = gf100_gr(base);
 	struct nvkm_subdev *subdev = &gr->base.engine.subdev;
-	struct nvkm_device *device = subdev->device;
-	int ret;
 
-	if (!gr->elpg_disallowed) {
-		ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
-		if (ret)
-			nvkm_warn(subdev, "GR ELPG disallow failed (%d)\n", ret);
-		gr->elpg_disallowed = true;
-	}
 	nvkm_inth_block(&subdev->inth);
 
 	nvkm_falcon_put(&gr->gpccs.falcon, subdev);
@@ -2284,24 +2137,6 @@ static void *
 gf100_gr_dtor(struct nvkm_gr *base)
 {
 	struct gf100_gr *gr = gf100_gr(base);
-	struct nvkm_device *device = gr->base.engine.subdev.device;
-
-	if (gr->elpg_disallowed) {
-		gr->elpg_disallowed = false;
-		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
-	}
-	if (device->pmu)
-		device->pmu->elpg.gr_bound = false;
-
-	if (gr->elpg_vmm) {
-		if (gr->elpg_vma)
-			nvkm_vmm_put(gr->elpg_vmm, &gr->elpg_vma);
-		if (gr->elpg_inst)
-			nvkm_vmm_part(gr->elpg_vmm, gr->elpg_inst);
-		nvkm_vmm_unref(&gr->elpg_vmm);
-	}
-	nvkm_memory_unref(&gr->elpg_buf);
-	nvkm_memory_unref(&gr->elpg_inst);
 
 	kfree(gr->data);
 
@@ -2500,11 +2335,6 @@ gf100_gr_reset(struct nvkm_gr *base)
 	struct gf100_gr *gr = gf100_gr(base);
 	int ret;
 
-	ret = nvkm_pmu_elpg_disallow(device->pmu, NVKM_PMU_ELPG_GR);
-	if (ret) {
-		nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
-		return ret;
-	}
 	nvkm_mask(device, 0x400500, 0x00000001, 0x00000000);
 
 	ret = gf100_gr_fecs_halt_pipeline(gr);
@@ -2517,9 +2347,7 @@ gf100_gr_reset(struct nvkm_gr *base)
 		gr->func->gpccs.reset(gr);
 
 	nvkm_mc_enable(device, subdev->type, subdev->inst);
-	ret = subdev->func->init(subdev);
-	nvkm_pmu_elpg_allow(device->pmu, NVKM_PMU_ELPG_GR);
-	return ret;
+	return subdev->func->init(subdev);
 }
 
 int

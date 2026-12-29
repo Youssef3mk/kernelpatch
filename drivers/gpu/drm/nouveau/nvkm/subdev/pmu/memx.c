@@ -3,46 +3,42 @@
 #define __NVKM_PMU_MEMX_H__
 #include "priv.h"
 
-#define SEQ_SCRIPT_MAX_WORDS	(0x7a0 / 4)
-#define SEQ_OP_ACC_VAL		0x0000
-#define SEQ_OP_ACC_REG		0x0001
-#define SEQ_OP_POLL		0x0015
-#define SEQ_OP_EXIT		0x0016
-#define SEQ_OP_FB_STOP		0x0020
-#define SEQ_OP_WR32		0x0021
-#define SEQ_OP_WAIT_NS		0x002e
+#define GK104_PMU_UNIT_SEQ		0x02
+#define GK104_PMU_SEQ_BUF_MAX_WORDS	256
+
+struct gk104_pmu_seq_cmd {
+	struct nvfw_falcon_cmd hdr;
+	u32 cmd_type;
+	u32 script_size;
+	u32 script_dmem_off;
+	u32 reserved[8];
+};
 
 struct nvkm_memx {
 	struct nvkm_pmu *pmu;
-	bool seq;
-	bool seq_err;
 	u32 base;
 	u32 size;
+	bool seq_mode;
+	u32 seq_len;
+	u32 seq_buf[GK104_PMU_SEQ_BUF_MAX_WORDS];
 	struct {
 		u32 mthd;
 		u32 size;
 		u32 data[64];
 	} c;
-	u32 *seq_buf;
-	u32 seq_words;
 };
 
 static void
-seq_push(struct nvkm_memx *memx, u16 op, u16 nwords, const u32 *args)
+memx_seq_push(struct nvkm_memx *memx, u32 word)
 {
-	u16 total = 1 + nwords;
-	u16 i;
+	if (memx->seq_len < GK104_PMU_SEQ_BUF_MAX_WORDS)
+		memx->seq_buf[memx->seq_len++] = word;
+}
 
-	if (memx->seq_err)
-		return;
-	if (memx->seq_words + total > SEQ_SCRIPT_MAX_WORDS) {
-		memx->seq_err = true;
-		return;
-	}
-
-	memx->seq_buf[memx->seq_words++] = ((u32)total << 16) | op;
-	for (i = 0; i < nwords; i++)
-		memx->seq_buf[memx->seq_words++] = args[i];
+static int
+memx_seq_cb(void *priv, struct nvfw_falcon_msg *hdr)
+{
+	return 0;
 }
 
 static void
@@ -52,20 +48,9 @@ memx_out(struct nvkm_memx *memx)
 	int i;
 
 	if (memx->c.mthd) {
-		if (memx->seq) {
-			switch (memx->c.mthd) {
-			case MEMX_WR32:
-				seq_push(memx, SEQ_OP_WR32, memx->c.size, memx->c.data);
-				break;
-			default:
-				memx->seq_err = true;
-				break;
-			}
-		} else {
-			nvkm_wr32(device, 0x10a1c4, (memx->c.size << 16) | memx->c.mthd);
-			for (i = 0; i < memx->c.size; i++)
-				nvkm_wr32(device, 0x10a1c4, memx->c.data[i]);
-		}
+		nvkm_wr32(device, 0x10a1c4, (memx->c.size << 16) | memx->c.mthd);
+		for (i = 0; i < memx->c.size; i++)
+			nvkm_wr32(device, 0x10a1c4, memx->c.data[i]);
 		memx->c.mthd = 0;
 		memx->c.size = 0;
 	}
@@ -90,18 +75,14 @@ nvkm_memx_init(struct nvkm_pmu *pmu, struct nvkm_memx **pmemx)
 	u32 reply[2];
 	int ret;
 
-	if (!pmu->func->send && pmu->func->seq_exec) {
+	if (pmu && pmu->initmsg_received && pmu->hpq) {
 		memx = *pmemx = kzalloc_obj(*memx);
 		if (!memx)
 			return -ENOMEM;
-		memx->seq_buf = kmalloc_array(SEQ_SCRIPT_MAX_WORDS, sizeof(u32),
-					      GFP_KERNEL);
-		if (!memx->seq_buf) {
-			kfree(memx);
-			return -ENOMEM;
-		}
 		memx->pmu = pmu;
-		memx->seq = true;
+		memx->seq_mode = true;
+		memx->base = pmu->sw_area_base ? pmu->sw_area_base : 0x5800;
+		memx->size = pmu->sw_area_size ? pmu->sw_area_size : 0x0800;
 		return 0;
 	}
 
@@ -134,26 +115,32 @@ nvkm_memx_fini(struct nvkm_memx **pmemx, bool exec)
 	struct nvkm_device *device = subdev->device;
 	u32 finish, reply[2];
 
+	if (memx->seq_mode) {
+		if (exec && memx->seq_len) {
+			struct gk104_pmu_seq_cmd cmd = {
+				.hdr.unit_id = GK104_PMU_UNIT_SEQ,
+				.hdr.size = sizeof(cmd),
+			};
+			u32 byte_len;
+
+			memx_seq_push(memx, 0x00020016);
+			memx_seq_push(memx, 0x00000000);
+			byte_len = memx->seq_len * sizeof(u32);
+
+			nvkm_falcon_pio_wr(&pmu->falcon, (u8 *)memx->seq_buf,
+					   0, 0, DMEM, memx->base, byte_len,
+					   0, false);
+			cmd.script_size = byte_len;
+			cmd.script_dmem_off = memx->base;
+			nvkm_falcon_cmdq_send(pmu->hpq, &cmd.hdr, memx_seq_cb,
+					      pmu, msecs_to_jiffies(2000));
+		}
+		kfree(memx);
+		return 0;
+	}
+
 	/* flush the cache... */
 	memx_out(memx);
-
-	if (memx->seq) {
-		int ret = 0;
-
-		if (exec) {
-			u32 zero = 0;
-
-			seq_push(memx, SEQ_OP_EXIT, 1, &zero);
-			if (memx->seq_err)
-				ret = -ENOSPC;
-			else
-				ret = pmu->func->seq_exec(pmu, memx->seq_buf,
-							  memx->seq_words * 4);
-		}
-		kfree(memx->seq_buf);
-		kfree(memx);
-		return ret;
-	}
 
 	/* release data segment access */
 	finish = nvkm_rd32(device, 0x10a1c0) & 0x00ffffff;
@@ -175,6 +162,12 @@ void
 nvkm_memx_wr32(struct nvkm_memx *memx, u32 addr, u32 data)
 {
 	nvkm_debug(&memx->pmu->subdev, "R[%06x] = %08x\n", addr, data);
+	if (memx->seq_mode) {
+		memx_seq_push(memx, 0x00030021);
+		memx_seq_push(memx, addr);
+		memx_seq_push(memx, data);
+		return;
+	}
 	memx_cmd(memx, MEMX_WR32, 2, (u32[]){ addr, data });
 }
 
@@ -184,11 +177,14 @@ nvkm_memx_wait(struct nvkm_memx *memx,
 {
 	nvkm_debug(&memx->pmu->subdev, "R[%06x] & %08x == %08x, %d us\n",
 		   addr, mask, data, nsec);
-	if (memx->seq) {
-		memx_out(memx);
-		seq_push(memx, SEQ_OP_ACC_VAL, 1, &data);
-		seq_push(memx, SEQ_OP_ACC_REG, 1, &addr);
-		seq_push(memx, SEQ_OP_POLL, 2, (u32[]){ mask, nsec });
+	if (memx->seq_mode) {
+		memx_seq_push(memx, 0x00020000);
+		memx_seq_push(memx, data);
+		memx_seq_push(memx, 0x00020001);
+		memx_seq_push(memx, addr);
+		memx_seq_push(memx, 0x00030015);
+		memx_seq_push(memx, mask);
+		memx_seq_push(memx, nsec);
 		return;
 	}
 	memx_cmd(memx, MEMX_WAIT, 4, (u32[]){ addr, mask, data, nsec });
@@ -199,9 +195,9 @@ void
 nvkm_memx_nsec(struct nvkm_memx *memx, u32 nsec)
 {
 	nvkm_debug(&memx->pmu->subdev, "    DELAY = %d ns\n", nsec);
-	if (memx->seq) {
-		memx_out(memx);
-		seq_push(memx, SEQ_OP_WAIT_NS, 1, &nsec);
+	if (memx->seq_mode) {
+		memx_seq_push(memx, 0x0002002e);
+		memx_seq_push(memx, nsec);
 		return;
 	}
 	memx_cmd(memx, MEMX_DELAY, 1, (u32[]){ nsec });
@@ -215,11 +211,6 @@ nvkm_memx_wait_vblank(struct nvkm_memx *memx)
 	struct nvkm_device *device = subdev->device;
 	u32 heads, x, y, px = 0;
 	int i, head_sync;
-
-	if (memx->seq) {
-		memx->seq_err = true;
-		return;
-	}
 
 	if (device->chipset < 0xd0) {
 		heads = nvkm_rd32(device, 0x610050);
@@ -243,6 +234,12 @@ nvkm_memx_wait_vblank(struct nvkm_memx *memx)
 	}
 
 	nvkm_debug(subdev, "WAIT VBLANK HEAD%d\n", head_sync);
+	if (memx->seq_mode) {
+		memx_seq_push(memx, 0x00030020);
+		memx_seq_push(memx, head_sync);
+		memx_seq_push(memx, 0x00000000);
+		return;
+	}
 	memx_cmd(memx, MEMX_VBLANK, 1, (u32[]){ head_sync });
 	memx_out(memx); /* fuc can't handle multiple */
 }
@@ -251,10 +248,6 @@ void
 nvkm_memx_train(struct nvkm_memx *memx)
 {
 	nvkm_debug(&memx->pmu->subdev, "   MEM TRAIN\n");
-	if (memx->seq) {
-		memx->seq_err = true;
-		return;
-	}
 	memx_cmd(memx, MEMX_TRAIN, 0, NULL);
 }
 
@@ -288,11 +281,8 @@ void
 nvkm_memx_block(struct nvkm_memx *memx)
 {
 	nvkm_debug(&memx->pmu->subdev, "   HOST BLOCKED\n");
-	if (memx->seq) {
-		memx_out(memx);
-		seq_push(memx, SEQ_OP_FB_STOP, 2, (u32[]){ 1, 0 });
+	if (memx->seq_mode)
 		return;
-	}
 	memx_cmd(memx, MEMX_ENTER, 0, NULL);
 }
 
@@ -300,11 +290,8 @@ void
 nvkm_memx_unblock(struct nvkm_memx *memx)
 {
 	nvkm_debug(&memx->pmu->subdev, "   HOST UNBLOCKED\n");
-	if (memx->seq) {
-		memx_out(memx);
-		seq_push(memx, SEQ_OP_FB_STOP, 2, (u32[]){ 0, 0 });
+	if (memx->seq_mode)
 		return;
-	}
 	memx_cmd(memx, MEMX_LEAVE, 0, NULL);
 }
 #endif

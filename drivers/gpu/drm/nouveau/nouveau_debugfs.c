@@ -33,7 +33,6 @@
 #include <drm/ttm/ttm_resource.h>
 #include <nvif/class.h>
 #include <nvif/if0001.h>
-#include <subdev/pmu.h>
 #include <subdev/volt.h>
 #include "nouveau_debugfs.h"
 #include "nouveau_drv.h"
@@ -421,113 +420,6 @@ static const struct file_operations nouveau_cstate_fops = {
 	.release = single_release,
 };
 
-static int
-nouveau_debugfs_elpg_get(struct seq_file *m, void *data)
-{
-	struct drm_device *drm = m->private;
-	struct nouveau_drm *nouveau = nouveau_drm(drm);
-	struct nvkm_pmu *pmu = nvxx_device(nouveau)->pmu;
-	static const struct {
-		int id;
-		const char *name;
-	} engines[] = {
-		{ NVKM_PMU_ELPG_GR, "gr" },
-		{ NVKM_PMU_ELPG_MS, "ms" },
-	};
-	int i, ret;
-
-	if (!pmu || !nvkm_pmu_elpg_enabled(pmu)) {
-		seq_puts(m, "elpg: disabled\n");
-		return 0;
-	}
-
-	ret = pm_runtime_get_sync(drm->dev);
-	if (ret < 0 && ret != -EACCES) {
-		pm_runtime_put_autosuspend(drm->dev);
-		return ret;
-	}
-
-	seq_printf(m, "ext_fw: active (gr_bound=%d)\n", pmu->elpg.gr_bound);
-	for (i = 0; i < ARRAY_SIZE(engines); i++) {
-		int id = engines[i].id;
-		u32 pg_stat = 0, idle_cnt = 0, intr_stat = 0;
-
-		nvkm_pmu_elpg_stat(pmu, id, &pg_stat, &idle_cnt, &intr_stat);
-		seq_printf(m, "%s: init=%d disallow=%d pg_stat=0x%08x idle_cnt=0x%08x intr_stat=0x%08x\n",
-			   engines[i].name, pmu->elpg.initialized[id],
-			   pmu->elpg.disallow_cnt[id], pg_stat, idle_cnt,
-			   intr_stat);
-	}
-
-	pm_runtime_mark_last_busy(drm->dev);
-	pm_runtime_put_autosuspend(drm->dev);
-	return 0;
-}
-
-static ssize_t
-nouveau_debugfs_elpg_set(struct file *file, const char __user *ubuf,
-			 size_t len, loff_t *offp)
-{
-	struct seq_file *m = file->private_data;
-	struct drm_device *drm = m->private;
-	struct nouveau_drm *nouveau = nouveau_drm(drm);
-	struct nvkm_pmu *pmu = nvxx_device(nouveau)->pmu;
-	char buf[32] = {}, *cur;
-	int engine = NVKM_PMU_ELPG_GR;
-	bool allow;
-	int ret;
-
-	if (!pmu || !nvkm_pmu_elpg_enabled(pmu))
-		return -ENODEV;
-
-	if (len >= sizeof(buf))
-		return -EINVAL;
-
-	if (copy_from_user(buf, ubuf, len))
-		return -EFAULT;
-
-	cur = strstrip(buf);
-	if (!strncasecmp(cur, "gr ", 3)) {
-		engine = NVKM_PMU_ELPG_GR;
-		cur += 3;
-	} else if (!strncasecmp(cur, "ms ", 3)) {
-		engine = NVKM_PMU_ELPG_MS;
-		cur += 3;
-	}
-
-	if (!strcasecmp(cur, "allow"))
-		allow = true;
-	else if (!strcasecmp(cur, "disallow"))
-		allow = false;
-	else
-		return -EINVAL;
-
-	ret = pm_runtime_get_sync(drm->dev);
-	if (ret < 0 && ret != -EACCES) {
-		pm_runtime_put_autosuspend(drm->dev);
-		return ret;
-	}
-
-	ret = nvkm_pmu_elpg_user_set(pmu, engine, allow);
-	pm_runtime_mark_last_busy(drm->dev);
-	pm_runtime_put_autosuspend(drm->dev);
-	return ret < 0 ? ret : len;
-}
-
-static int
-nouveau_debugfs_elpg_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, nouveau_debugfs_elpg_get, inode->i_private);
-}
-
-static const struct file_operations nouveau_elpg_fops = {
-	.owner = THIS_MODULE,
-	.open = nouveau_debugfs_elpg_open,
-	.read = seq_read,
-	.write = nouveau_debugfs_elpg_set,
-	.release = single_release,
-};
-
 static struct drm_info_list nouveau_debugfs_list[] = {
 	{ "vbios.rom",  nouveau_debugfs_vbios_image, 0, NULL },
 	{ "strap_peek", nouveau_debugfs_strap_peek, 0, NULL },
@@ -541,7 +433,6 @@ static const struct nouveau_debugfs_files {
 } nouveau_debugfs_files[] = {
 	{"pstate", &nouveau_pstate_fops},
 	{"cstate", &nouveau_cstate_fops},
-	{"elpg", &nouveau_elpg_fops},
 };
 
 void

@@ -116,12 +116,6 @@ nvkm_falcon_msgq_exec(struct nvkm_falcon_msgq *msgq, struct nvfw_falcon_msg *hdr
 {
 	struct nvkm_falcon_qmgr_seq *seq;
 
-	if (hdr->ctrl_flags & 0x04) {
-		if (msgq->event)
-			msgq->event(msgq->event_priv, hdr);
-		return 0;
-	}
-
 	seq = &msgq->qmgr->seq.id[hdr->seq_id];
 	if (seq->state != SEQ_STATE_USED && seq->state != SEQ_STATE_CANCELLED) {
 		FLCNQ_ERR(msgq, "message for unknown sequence %08x", seq->id);
@@ -191,15 +185,6 @@ nvkm_falcon_msgq_init(struct nvkm_falcon_msgq *msgq,
 
 	FLCNQ_DBG(msgq, "initialised @ index %d offset 0x%08x size 0x%08x",
 		  index, msgq->offset, size);
-}
-
-void
-nvkm_falcon_msgq_set_event(struct nvkm_falcon_msgq *msgq,
-			   void (*event)(void *, struct nvfw_falcon_msg *),
-			   void *priv)
-{
-	msgq->event = event;
-	msgq->event_priv = priv;
 }
 
 void

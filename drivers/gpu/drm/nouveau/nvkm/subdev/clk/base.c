@@ -29,7 +29,6 @@
 #include <subdev/bios/perf.h>
 #include <subdev/bios/vpstate.h>
 #include <subdev/fb.h>
-#include <subdev/pmu.h>
 #include <subdev/therm.h>
 #include <subdev/volt.h>
 
@@ -362,29 +361,10 @@ nvkm_pstate_prog(struct nvkm_clk *clk, int pstatei)
 	if (!pstate)
 		return -EINVAL;
 
-	if (fb && fb->ram && fb->ram->func->calc &&
-	    nvkm_pmu_elpg_enabled(subdev->device->pmu) &&
-	    !nvkm_boolopt(subdev->device->cfgopt, "NvPmSeqMemReclock", false) &&
-	    !nvkm_boolopt(subdev->device->cfgopt, "NvPmSeqDryRun", false)) {
-		nvkm_warn(subdev,
-			  "memory reclocking disabled while external PMU firmware is active\n");
-		return -EOPNOTSUPP;
-	}
-
-	ret = nvkm_pmu_elpg_disallow(subdev->device->pmu, NVKM_PMU_ELPG_GR);
-	if (ret) {
-		nvkm_pmu_elpg_allow(subdev->device->pmu, NVKM_PMU_ELPG_GR);
-		return ret;
-	}
-
-	ret = nvkm_pmu_elpg_disallow(subdev->device->pmu, NVKM_PMU_ELPG_MS);
-	if (ret) {
-		nvkm_pmu_elpg_allow(subdev->device->pmu, NVKM_PMU_ELPG_MS);
-		nvkm_pmu_elpg_allow(subdev->device->pmu, NVKM_PMU_ELPG_GR);
-		return ret;
-	}
-
 	nvkm_debug(subdev, "setting performance state %d\n", pstatei);
+	clk->pstate = pstatei;
+
+	nvkm_pcie_set_link(pci, pstate->pcie_speed, pstate->pcie_width);
 
 	if (fb && fb->ram && fb->ram->func->calc) {
 		struct nvkm_ram *ram = fb->ram;
@@ -395,22 +375,13 @@ nvkm_pstate_prog(struct nvkm_clk *clk, int pstatei)
 				ret = ram->func->prog(ram);
 		} while (ret > 0);
 		ram->func->tidy(ram);
-		if (ret < 0)
-			goto out;
 	}
-
-	clk->pstate = pstatei;
-	nvkm_pcie_set_link(pci, pstate->pcie_speed, pstate->pcie_width);
 
 	cstate = nvkm_cstate_select(clk, pstate, NVKM_CLK_CSTATE_HIGHEST,
 				    false, &ret);
-	if (cstate)
-		ret = nvkm_cstate_prog(clk, pstate, cstate);
-
-out:
-	nvkm_pmu_elpg_allow(subdev->device->pmu, NVKM_PMU_ELPG_MS);
-	nvkm_pmu_elpg_allow(subdev->device->pmu, NVKM_PMU_ELPG_GR);
-	return ret;
+	if (!cstate)
+		return ret;
+	return nvkm_cstate_prog(clk, pstate, cstate);
 }
 
 static void

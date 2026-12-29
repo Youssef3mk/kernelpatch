@@ -17,27 +17,11 @@ struct nvkm_pmu {
 
 	struct completion wpr_ready;
 
-	struct {
-		struct nvkm_blob fw;
-		struct nvkm_memory *inst;
-		struct nvkm_memory *ucode;
-		struct nvkm_memory *surf;
-		struct nvkm_vmm *vmm;
-		struct nvkm_vma *vma;
-		struct nvkm_vma *surf_vma;
-		struct work_struct pg_work;
-		bool active;
-	} ext;
-
-	struct {
-		struct mutex mutex;
-		struct completion disallow_done[5];
-		bool gr_bound;
-		bool initialized[5];
-		bool faulted[5];
-		bool user_disallow[5];
-		int disallow_cnt[5];
-	} elpg;
+	u8 *img;
+	u32 img_size;
+	struct nvkm_memory *img_mem;
+	u16 sw_area_base;
+	u16 sw_area_size;
 
 	struct {
 		struct mutex mutex;
@@ -61,16 +45,7 @@ int nvkm_pmu_send(struct nvkm_pmu *, u32 reply[2], u32 process,
 		  u32 message, u32 data0, u32 data1);
 void nvkm_pmu_pgob(struct nvkm_pmu *, bool enable);
 bool nvkm_pmu_fan_controlled(struct nvkm_device *);
-
-#define NVKM_PMU_ELPG_GR 0
-#define NVKM_PMU_ELPG_MS 4
-
-bool nvkm_pmu_elpg_enabled(struct nvkm_pmu *);
-int  nvkm_pmu_elpg_allow(struct nvkm_pmu *, int engine);
-int  nvkm_pmu_elpg_disallow(struct nvkm_pmu *, int engine);
-int  nvkm_pmu_elpg_user_set(struct nvkm_pmu *, int engine, bool allow);
-int  nvkm_pmu_elpg_stat(struct nvkm_pmu *, int engine, u32 *pg_stat,
-			u32 *idle_cnt, u32 *intr_stat);
+int nvkm_pmu_pg_cmd(struct nvkm_pmu *, u8 engine_id, u8 msg);
 
 int gt215_pmu_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_pmu **);
 int gf100_pmu_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_pmu **);
