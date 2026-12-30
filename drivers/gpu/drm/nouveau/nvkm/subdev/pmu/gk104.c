@@ -293,17 +293,30 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 		if (head != tail)
 			break;
 	) < 0) {
-		nvkm_error(subdev, "PMU timeout diag: cpuctl=%08x dmactl=%08x idle=%08x intr=%08x mb0=%08x uas=%08x/%08x msgq=%08x/%08x ctx=%u addr=%llx\n",
+		u32 tidx = nvkm_rd32(device, 0x10a148);
+		u32 sp, nr = (tidx >> 16) & 0xff;
+		u32 imem0, dmem0;
+
+		nvkm_wr32(device, 0x10a180, 0x02000000);
+		imem0 = nvkm_rd32(device, 0x10a184);
+		nvkm_wr32(device, 0x10a1c0, 0x02000000);
+		dmem0 = nvkm_rd32(device, 0x10a1c4);
+
+		nvkm_error(subdev, "PMU timeout diag: cpuctl=%08x dmactl=%08x idle=%08x intr=%08x mb0=%08x tidx=%08x imem0=%08x dmem0=%08x msgq=%08x/%08x ctx=%u addr=%llx\n",
 			   nvkm_rd32(device, 0x10a100),
 			   nvkm_rd32(device, 0x10a10c),
 			   nvkm_rd32(device, 0x10a120),
 			   nvkm_rd32(device, 0x10a008),
 			   nvkm_rd32(device, 0x10a040),
-			   nvkm_rd32(device, 0x10a16c),
-			   nvkm_rd32(device, 0x10a168),
+			   tidx, imem0, dmem0,
 			   nvkm_rd32(device, 0x10a4c8),
 			   nvkm_rd32(device, 0x10a4cc),
 			   ctx_dma, img_addr);
+		for (sp = 0; sp < min_t(u32, nr, 8); sp++) {
+			nvkm_wr32(device, 0x10a148, sp);
+			nvkm_error(subdev, "PMU TRACEPC[%u] = %08x\n",
+				   sp, nvkm_rd32(device, 0x10a14c));
+		}
 		return gk104_pmu_fw_fallback(pmu, "init message timeout", -ETIMEDOUT);
 	}
 
