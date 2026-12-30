@@ -4,7 +4,7 @@
 #include "priv.h"
 
 #define GK104_PMU_UNIT_SEQ		0x02
-#define GK104_PMU_SEQ_BUF_MAX_WORDS	256
+#define GK104_PMU_SEQ_BUF_MAX_WORDS	512
 
 struct gk104_pmu_seq_cmd {
 	struct nvfw_falcon_cmd hdr;
@@ -19,6 +19,7 @@ struct nvkm_memx {
 	u32 base;
 	u32 size;
 	bool seq_mode;
+	bool seq_err;
 	u32 seq_len;
 	u32 seq_buf[GK104_PMU_SEQ_BUF_MAX_WORDS];
 	struct {
@@ -31,8 +32,13 @@ struct nvkm_memx {
 static void
 memx_seq_push(struct nvkm_memx *memx, u32 word)
 {
-	if (memx->seq_len < GK104_PMU_SEQ_BUF_MAX_WORDS)
+	u32 max_words = min_t(u32, memx->size / sizeof(u32),
+			      GK104_PMU_SEQ_BUF_MAX_WORDS);
+
+	if (memx->seq_len < max_words)
 		memx->seq_buf[memx->seq_len++] = word;
+	else
+		memx->seq_err = true;
 }
 
 static int
@@ -116,6 +122,8 @@ nvkm_memx_fini(struct nvkm_memx **pmemx, bool exec)
 	u32 finish, reply[2];
 
 	if (memx->seq_mode) {
+		int ret = 0;
+
 		if (exec && memx->seq_len) {
 			struct gk104_pmu_seq_cmd cmd = {
 				.hdr.unit_id = GK104_PMU_UNIT_SEQ,
@@ -125,6 +133,11 @@ nvkm_memx_fini(struct nvkm_memx **pmemx, bool exec)
 
 			memx_seq_push(memx, 0x00020016);
 			memx_seq_push(memx, 0x00000000);
+			if (memx->seq_err) {
+				nvkm_error(&pmu->subdev, "PMU SEQ script overflow\n");
+				kfree(memx);
+				return -ENOSPC;
+			}
 			byte_len = memx->seq_len * sizeof(u32);
 
 			nvkm_falcon_pio_wr(&pmu->falcon, (u8 *)memx->seq_buf,
@@ -132,11 +145,12 @@ nvkm_memx_fini(struct nvkm_memx **pmemx, bool exec)
 					   0, false);
 			cmd.script_size = byte_len;
 			cmd.script_dmem_off = memx->base;
-			nvkm_falcon_cmdq_send(pmu->hpq, &cmd.hdr, memx_seq_cb,
-					      pmu, msecs_to_jiffies(2000));
+			ret = nvkm_falcon_cmdq_send(pmu->hpq, &cmd.hdr,
+						    memx_seq_cb, pmu,
+						    msecs_to_jiffies(2000));
 		}
 		kfree(memx);
-		return 0;
+		return ret;
 	}
 
 	/* flush the cache... */

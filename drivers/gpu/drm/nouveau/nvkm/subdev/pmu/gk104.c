@@ -139,7 +139,7 @@ gk104_pmu = {
 struct gk104_pmu_args {
 	u32 freq_hz;
 	u32 reserved[13];
-	u32 dma_idx;
+	u32 flags;
 };
 
 struct gk104_pmu_init_msg {
@@ -204,6 +204,7 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	struct gk104_pmu_args args = {};
 	struct gk104_pmu_init_msg init = {};
 	u32 ctx_dma, head, tail;
+	u16 hpq_off, lpq_off, msgq_off;
 	u64 img_addr;
 	void *map;
 	int ret;
@@ -262,7 +263,7 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 
 	/* Write boot args at DMEM 0x5fc4 and bootloader descriptor at DMEM 0x0000. */
 	args.freq_hz = GK104_PMU_ARGS_FREQ_HZ;
-	args.dma_idx = ctx_dma;
+	args.flags = (nvkm_rd32(device, 0x022500) & 1) ? 0 : 4;
 	nvkm_falcon_pio_wr(falcon, (u8 *)&args, 0, 0, DMEM,
 			   GK104_PMU_ARGS_OFFSET, sizeof(args), 0, false);
 
@@ -324,8 +325,6 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	nvkm_wr32(device, 0x10a4cc, head);
 	nvkm_wr32(device, 0x10a004, 0x00000040);
 
-	u16 hpq_off, lpq_off, msgq_off;
-
 	if (init.hdr.unit_id != NV_PMU_UNIT_INIT ||
 	    init.msg_type != NV_PMU_INIT_MSG_INIT)
 		return gk104_pmu_fw_fallback(pmu, "invalid init message", -EINVAL);
@@ -343,9 +342,9 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 
 	nvkm_wr32(device, 0x10a010, 0x00000040);
 
-	nvkm_info(subdev, "external PMU booted (ver 0x%08x, hpq 0x%04x, lpq 0x%04x, msgq 0x%04x, sw 0x%04x)\n",
+	nvkm_info(subdev, "external PMU booted (ver 0x%08x, hpq 0x%04x, lpq 0x%04x, msgq 0x%04x, sw 0x%04x, route 0x%08x)\n",
 		  GK104_PMU_OS_VERSION, hpq_off, lpq_off, msgq_off,
-		  init.sw_managed_area_offset);
+		  init.sw_managed_area_offset, nvkm_rd32(device, 0x10a01c));
 	return 0;
 }
 
