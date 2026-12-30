@@ -278,12 +278,13 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	nvkm_falcon_pio_wr(falcon, (u8 *)&desc, 0, 0, DMEM,
 			   0, sizeof(desc), 0, false);
 
+	nvkm_wr32(device, 0x10a10c, 0x00000000);
+
 	ret = gk104_pmu_fw_dma_imem(pmu, img_addr, ctx_dma,
 				    GK104_PMU_BL_IMEM_OFFSET, 0, GK104_PMU_BL_SIZE);
 	if (ret)
 		return gk104_pmu_fw_fallback(pmu, "bootloader DMA failed", ret);
 
-	nvkm_wr32(device, 0x10a10c, 0x00000000);
 	nvkm_wr32(device, 0x10a080, GK104_PMU_OS_VERSION);
 	nvkm_wr32(device, 0x10a104, GK104_PMU_BL_IMEM_OFFSET);
 	nvkm_wr32(device, 0x10a100, 0x00000002);
