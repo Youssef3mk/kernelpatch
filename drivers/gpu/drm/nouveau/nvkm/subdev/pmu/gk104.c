@@ -253,7 +253,8 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	) < 0)
 		return gk104_pmu_fw_fallback(pmu, "scrub timeout", -ETIMEDOUT);
 
-	/* Program FBIF physical apertures. */
+	/* Program FBIF physical apertures and enable Falcon DMA/channel access. */
+	nvkm_wr32(device, 0x10a048, 0x00000001);
 	nvkm_wr32(device, 0x10a600, 0x00000000);
 	nvkm_wr32(device, 0x10a604, 0x00000000);
 	nvkm_wr32(device, 0x10a608, 0x00000004);
@@ -303,12 +304,16 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 		nvkm_wr32(device, 0x10a1c0, 0x02000000);
 		dmem0 = nvkm_rd32(device, 0x10a1c4);
 
-		nvkm_error(subdev, "PMU timeout diag: cpuctl=%08x dmactl=%08x idle=%08x intr=%08x mb0=%08x tidx=%08x imem0=%08x dmem0=%08x msgq=%08x/%08x ctx=%u addr=%llx\n",
+		nvkm_error(subdev, "PMU timeout diag: cpuctl=%08x dmactl=%08x idle=%08x intr=%08x mb0=%08x acc=%08x fbif=%08x uas=%08x/%08x tidx=%08x imem0=%08x dmem0=%08x msgq=%08x/%08x ctx=%u addr=%llx\n",
 			   nvkm_rd32(device, 0x10a100),
 			   nvkm_rd32(device, 0x10a10c),
 			   nvkm_rd32(device, 0x10a120),
 			   nvkm_rd32(device, 0x10a008),
 			   nvkm_rd32(device, 0x10a040),
+			   nvkm_rd32(device, 0x10a048),
+			   nvkm_rd32(device, 0x10a090),
+			   nvkm_rd32(device, 0x10a16c),
+			   nvkm_rd32(device, 0x10a168),
 			   tidx, imem0, dmem0,
 			   nvkm_rd32(device, 0x10a4c8),
 			   nvkm_rd32(device, 0x10a4cc),
