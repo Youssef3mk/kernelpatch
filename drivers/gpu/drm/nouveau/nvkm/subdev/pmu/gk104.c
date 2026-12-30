@@ -281,6 +281,7 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	if (ret)
 		return gk104_pmu_fw_fallback(pmu, "bootloader DMA failed", ret);
 
+	nvkm_wr32(device, 0x10a10c, 0x00000000);
 	nvkm_wr32(device, 0x10a080, GK104_PMU_OS_VERSION);
 	nvkm_wr32(device, 0x10a104, GK104_PMU_BL_IMEM_OFFSET);
 	nvkm_wr32(device, 0x10a100, 0x00000002);
@@ -291,8 +292,20 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 		tail = nvkm_rd32(device, 0x10a4cc);
 		if (head != tail)
 			break;
-	) < 0)
+	) < 0) {
+		nvkm_error(subdev, "PMU timeout diag: cpuctl=%08x dmactl=%08x idle=%08x intr=%08x mb0=%08x uas=%08x/%08x msgq=%08x/%08x ctx=%u addr=%llx\n",
+			   nvkm_rd32(device, 0x10a100),
+			   nvkm_rd32(device, 0x10a10c),
+			   nvkm_rd32(device, 0x10a120),
+			   nvkm_rd32(device, 0x10a008),
+			   nvkm_rd32(device, 0x10a040),
+			   nvkm_rd32(device, 0x10a16c),
+			   nvkm_rd32(device, 0x10a168),
+			   nvkm_rd32(device, 0x10a4c8),
+			   nvkm_rd32(device, 0x10a4cc),
+			   ctx_dma, img_addr);
 		return gk104_pmu_fw_fallback(pmu, "init message timeout", -ETIMEDOUT);
+	}
 
 	nvkm_falcon_pio_rd(falcon, 0, DMEM, tail, (u8 *)&init, 0, sizeof(init));
 	nvkm_wr32(device, 0x10a4cc, head);
