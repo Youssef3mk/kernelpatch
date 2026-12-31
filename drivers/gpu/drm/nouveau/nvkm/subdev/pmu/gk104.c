@@ -159,28 +159,6 @@ struct gk104_pmu_init_msg {
 };
 
 static int
-gk104_pmu_fw_dma_imem(struct nvkm_pmu *pmu, u64 img_addr, u32 ctx_dma,
-		      u32 imem_off, u32 fb_off, u32 size)
-{
-	struct nvkm_device *device = pmu->subdev.device;
-	u32 off;
-
-	nvkm_wr32(device, 0x10a110, lower_32_bits(img_addr >> 8));
-	for (off = 0; off < size; off += 0x100) {
-		nvkm_wr32(device, 0x10a114, imem_off + off);
-		nvkm_wr32(device, 0x10a11c, fb_off + off);
-		nvkm_wr32(device, 0x10a118, 0x00000610 | (ctx_dma << 12));
-		if (nvkm_msec(device, 2000,
-			if (nvkm_rd32(device, 0x10a118) & 0x00000002)
-				break;
-		) < 0)
-			return -ETIMEDOUT;
-	}
-
-	return 0;
-}
-
-static int
 gk104_pmu_fw_fallback(struct nvkm_pmu *pmu, const char *reason, int err)
 {
 	nvkm_error(&pmu->subdev, "external PMU %s (%d), falling back to default\n",
@@ -190,6 +168,10 @@ gk104_pmu_fw_fallback(struct nvkm_pmu *pmu, const char *reason, int err)
 	kfree(pmu->img);
 	pmu->img = NULL;
 	pmu->img_size = 0;
+	pmu->initmsg_received = false;
+	pmu->sw_area_base = 0;
+	pmu->sw_area_size = 0;
+	pmu->falcon.func = gk104_pmu.flcn;
 	pmu->func = &gk104_pmu;
 	return gt215_pmu_init(pmu);
 }
@@ -209,6 +191,8 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	void *map;
 	int ret;
 
+	pmu->initmsg_received = false;
+
 	if (!pmu->img)
 		return gk104_pmu_fw_fallback(pmu, "image missing", -ENOENT);
 
@@ -227,7 +211,7 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 
 	switch (nvkm_memory_target(pmu->img_mem)) {
 	case NVKM_MEM_TARGET_VRAM:
-		ctx_dma = 0;
+		ctx_dma = 2;
 		break;
 	case NVKM_MEM_TARGET_HOST:
 		ctx_dma = 3;
@@ -253,14 +237,14 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	) < 0)
 		return gk104_pmu_fw_fallback(pmu, "scrub timeout", -ETIMEDOUT);
 
-	/* Program FBIF physical apertures and enable Falcon DMA/channel access. */
+	/* Program FBIF physical apertures and allow physical DMA without a context. */
 	nvkm_wr32(device, 0x10a048, 0x00000001);
 	nvkm_wr32(device, 0x10a600, 0x00000000);
 	nvkm_wr32(device, 0x10a604, 0x00000000);
 	nvkm_wr32(device, 0x10a608, 0x00000004);
 	nvkm_wr32(device, 0x10a60c, 0x00000005);
 	nvkm_wr32(device, 0x10a610, 0x00000006);
-	nvkm_mask(device, 0x10a618, 0x00000004, 0x00000004);
+	nvkm_mask(device, 0x10a624, 0x00000080, 0x00000080);
 	nvkm_wr32(device, 0x10a090, 0x00010040);
 
 	/* Write boot args at DMEM 0x5fc4 and bootloader descriptor at DMEM 0x0000. */
@@ -281,10 +265,11 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 
 	nvkm_wr32(device, 0x10a10c, 0x00000000);
 
-	ret = gk104_pmu_fw_dma_imem(pmu, img_addr, ctx_dma,
-				    GK104_PMU_BL_IMEM_OFFSET, 0, GK104_PMU_BL_SIZE);
+	ret = nvkm_falcon_pio_wr(falcon, pmu->img, 0, 0, IMEM,
+				 GK104_PMU_BL_IMEM_OFFSET, GK104_PMU_BL_SIZE,
+				 GK104_PMU_BL_IMEM_OFFSET >> 8, false);
 	if (ret)
-		return gk104_pmu_fw_fallback(pmu, "bootloader DMA failed", ret);
+		return gk104_pmu_fw_fallback(pmu, "bootloader upload failed", ret);
 
 	nvkm_wr32(device, 0x10a080, GK104_PMU_OS_VERSION);
 	nvkm_wr32(device, 0x10a104, GK104_PMU_BL_IMEM_OFFSET);
@@ -319,7 +304,7 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 		nvkm_wr32(device, 0x10a1c0, 0x02000050);
 		d50 = nvkm_rd32(device, 0x10a1c4);
 
-		nvkm_error(subdev, "PMU timeout diag: cpuctl=%08x dmactl=%08x idle=%08x intr=%08x mb0=%08x acc=%08x fbif=%08x uas=%08x/%08x tidx=%08x imem0=%08x bl=%08x dmem0=%08x desc=%08x/%08x/%08x/%08x/%08x/%08x msgq=%08x/%08x ctx=%u addr=%llx\n",
+		nvkm_error(subdev, "PMU timeout diag: cpuctl=%08x dmactl=%08x idle=%08x intr=%08x mb0=%08x acc=%08x fbif=%08x fbifctl=%08x uas=%08x/%08x tidx=%08x imem0=%08x bl=%08x dmem0=%08x desc=%08x/%08x/%08x/%08x/%08x/%08x msgq=%08x/%08x ctx=%u addr=%llx\n",
 			   nvkm_rd32(device, 0x10a100),
 			   nvkm_rd32(device, 0x10a10c),
 			   nvkm_rd32(device, 0x10a120),
@@ -327,6 +312,7 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 			   nvkm_rd32(device, 0x10a040),
 			   nvkm_rd32(device, 0x10a048),
 			   nvkm_rd32(device, 0x10a090),
+			   nvkm_rd32(device, 0x10a624),
 			   nvkm_rd32(device, 0x10a16c),
 			   nvkm_rd32(device, 0x10a168),
 			   tidx, imem0, imem_bl, dmem0,
@@ -347,7 +333,10 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	nvkm_wr32(device, 0x10a004, 0x00000040);
 
 	if (init.hdr.unit_id != NV_PMU_UNIT_INIT ||
-	    init.msg_type != NV_PMU_INIT_MSG_INIT)
+	    init.hdr.size < sizeof(init) ||
+	    init.msg_type != NV_PMU_INIT_MSG_INIT ||
+	    !init.queue_base ||
+	    !init.queue_size[0] || !init.queue_size[1] || !init.queue_size[4])
 		return gk104_pmu_fw_fallback(pmu, "invalid init message", -EINVAL);
 
 	hpq_off = init.queue_base;
@@ -361,7 +350,7 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	pmu->sw_area_size = init.sw_managed_area_size;
 	pmu->initmsg_received = true;
 
-	nvkm_wr32(device, 0x10a010, 0x00000040);
+	nvkm_wr32(device, 0x10a010, 0x00000050);
 
 	nvkm_info(subdev, "external PMU booted (ver 0x%08x, hpq 0x%04x, lpq 0x%04x, msgq 0x%04x, sw 0x%04x, route 0x%08x)\n",
 		  GK104_PMU_OS_VERSION, hpq_off, lpq_off, msgq_off,
@@ -412,10 +401,12 @@ nvkm_pmu_pg_cmd(struct nvkm_pmu *pmu, u8 engine_id, u8 msg)
 static void
 gk104_pmu_fw_fini(struct nvkm_pmu *pmu)
 {
-	nvkm_wr32(pmu->subdev.device, 0x10a014, 0x00000040);
+	nvkm_wr32(pmu->subdev.device, 0x10a014, 0x0000ffff);
 	flush_work(&pmu->recv.work);
 	nvkm_falcon_cmdq_fini(pmu->lpq);
 	nvkm_falcon_cmdq_fini(pmu->hpq);
+	pmu->sw_area_base = 0;
+	pmu->sw_area_size = 0;
 	pmu->initmsg_received = false;
 }
 
@@ -431,6 +422,13 @@ gk104_pmu_fw_intr(struct nvkm_pmu *pmu)
 		schedule_work(&pmu->recv.work);
 		nvkm_wr32(device, 0x10a004, 0x00000040);
 		intr &= ~0x00000040;
+	}
+
+	if (intr & 0x00000010) {
+		nvkm_error(subdev, "external PMU halted (cpuctl=%08x)\n",
+			   nvkm_rd32(device, 0x10a100));
+		nvkm_wr32(device, 0x10a004, 0x00000010);
+		intr &= ~0x00000010;
 	}
 
 	if (intr) {
@@ -513,3 +511,5 @@ gk104_pmu_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst,
 {
 	return nvkm_pmu_new_(gk104_pmu_fwif, device, type, inst, ppmu);
 }
+
+MODULE_FIRMWARE("nvidia/gk104/pmu/image.bin");
