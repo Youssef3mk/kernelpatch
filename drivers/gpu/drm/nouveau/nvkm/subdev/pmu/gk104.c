@@ -260,6 +260,7 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	nvkm_wr32(device, 0x10a608, 0x00000004);
 	nvkm_wr32(device, 0x10a60c, 0x00000005);
 	nvkm_wr32(device, 0x10a610, 0x00000006);
+	nvkm_mask(device, 0x10a618, 0x00000004, 0x00000004);
 	nvkm_wr32(device, 0x10a090, 0x00010040);
 
 	/* Write boot args at DMEM 0x5fc4 and bootloader descriptor at DMEM 0x0000. */
