@@ -540,8 +540,8 @@ struct gk104_pmu_pg_eng_buf_unload_cmd {
 bool
 nvkm_pmu_elpg_enabled(struct nvkm_pmu *pmu)
 {
-	return pmu && pmu->initmsg_received && pmu->pg.elpg &&
-	       pmu->vmm && pmu->inst;
+	return pmu && READ_ONCE(pmu->initmsg_received) &&
+	       READ_ONCE(pmu->pg.elpg) && pmu->vmm && pmu->inst;
 }
 
 u32
@@ -808,6 +808,45 @@ nvkm_pmu_pg_allow(struct nvkm_pmu *pmu, u8 engine_id)
 	return ret;
 }
 
+void
+nvkm_pmu_pg_stat_log(struct nvkm_pmu *pmu, u8 engine_id)
+{
+	u32 stat[16] = {};
+	u16 off = 0;
+	u8 size = 0;
+	const char *name;
+
+	if (!nvkm_pmu_elpg_enabled(pmu))
+		return;
+
+	switch (engine_id) {
+	case GK104_PMU_PG_ENGINE_GR:
+		off = pmu->pg.gr_stat_off;
+		size = pmu->pg.gr_stat_size;
+		name = "GR";
+		break;
+	case GK104_PMU_PG_ENGINE_MS:
+		off = pmu->pg.ms_stat_off;
+		size = pmu->pg.ms_stat_size;
+		name = "MS";
+		break;
+	default:
+		return;
+	}
+
+	if (!off || size < sizeof(stat))
+		return;
+
+	if (nvkm_falcon_pio_rd(&pmu->falcon, 0, DMEM, off, (u8 *)stat, 0,
+			       sizeof(stat)))
+		return;
+
+	nvkm_info(&pmu->subdev,
+		  "%s ELPG stats: entries=%u exits=%u avg_en=%uus avg_ex=%uus total_gated=%uus max_en=%uus max_ex=%uus\n",
+		  name, stat[0], stat[1], stat[7], stat[8], stat[9],
+		  stat[12], stat[13]);
+}
+
 static int
 gk104_pmu_pg_init(struct nvkm_pmu *pmu)
 {
@@ -883,8 +922,9 @@ gk104_pmu_fw_fini(struct nvkm_pmu *pmu)
 	struct nvkm_device *device = pmu->subdev.device;
 
 	if (pmu->pg.elpg) {
+		nvkm_pmu_pg_stat_log(pmu, GK104_PMU_PG_ENGINE_GR);
 		nvkm_wr32(device, 0x10a8f0, 0x00000d00);
-		pmu->pg.elpg = false;
+		WRITE_ONCE(pmu->pg.elpg, false);
 	}
 	nvkm_wr32(device, 0x10a014, 0x0000ffff);
 	flush_work(&pmu->recv.work);
@@ -892,7 +932,22 @@ gk104_pmu_fw_fini(struct nvkm_pmu *pmu)
 	nvkm_falcon_cmdq_fini(pmu->hpq);
 	pmu->sw_area_base = 0;
 	pmu->sw_area_size = 0;
-	pmu->initmsg_received = false;
+	WRITE_ONCE(pmu->initmsg_received, false);
+}
+
+static void
+gk104_pmu_fw_dump_tracepc(struct nvkm_pmu *pmu)
+{
+	struct nvkm_subdev *subdev = &pmu->subdev;
+	struct nvkm_device *device = subdev->device;
+	u32 tidx = nvkm_rd32(device, 0x10a148);
+	u32 sp, nr = (tidx >> 16) & 0xff;
+
+	for (sp = 0; sp < min_t(u32, nr, 8); sp++) {
+		nvkm_wr32(device, 0x10a148, sp);
+		nvkm_error(subdev, "PMU TRACEPC[%u] = %08x\n",
+			   sp, nvkm_rd32(device, 0x10a14c));
+	}
 }
 
 static void
@@ -905,15 +960,28 @@ gk104_pmu_fw_intr(struct nvkm_pmu *pmu)
 	u32 intr = nvkm_rd32(device, 0x10a008) & mask & disp & ~(disp >> 16);
 
 	if (intr & 0x00000040) {
-		if (pmu->initmsg_received)
+		if (READ_ONCE(pmu->initmsg_received))
 			schedule_work(&pmu->recv.work);
 		nvkm_wr32(device, 0x10a004, 0x00000040);
 		intr &= ~0x00000040;
 	}
 
+	if (intr & 0x00000020) {
+		nvkm_error(subdev, "external PMU exterr (cpuctl=%08x)\n",
+			   nvkm_rd32(device, 0x10a100));
+		gk104_pmu_fw_dump_tracepc(pmu);
+		WRITE_ONCE(pmu->pg.elpg, false);
+		WRITE_ONCE(pmu->initmsg_received, false);
+		nvkm_wr32(device, 0x10a004, 0x00000020);
+		intr &= ~0x00000020;
+	}
+
 	if (intr & 0x00000010) {
 		nvkm_error(subdev, "external PMU halted (cpuctl=%08x)\n",
 			   nvkm_rd32(device, 0x10a100));
+		gk104_pmu_fw_dump_tracepc(pmu);
+		WRITE_ONCE(pmu->pg.elpg, false);
+		WRITE_ONCE(pmu->initmsg_received, false);
 		nvkm_wr32(device, 0x10a004, 0x00000010);
 		intr &= ~0x00000010;
 	}

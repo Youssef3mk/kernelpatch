@@ -151,6 +151,7 @@ nvkm_memx_fini(struct nvkm_memx **pmemx, bool exec)
 				.hdr.unit_id = GK104_PMU_UNIT_SEQ,
 				.hdr.size = sizeof(cmd),
 			};
+			bool disallowed = false;
 			u32 byte_len;
 
 			memx_seq_push(memx, 0x00020016);
@@ -163,6 +164,18 @@ nvkm_memx_fini(struct nvkm_memx **pmemx, bool exec)
 			}
 			byte_len = memx->seq_len * sizeof(u32);
 
+			mutex_lock(&pmu->seq_mutex);
+			if (nvkm_pmu_elpg_enabled(pmu)) {
+				ret = nvkm_pmu_pg_disallow(pmu, 0);
+				if (ret) {
+					mutex_unlock(&pmu->seq_mutex);
+					kfree(memx);
+					*pmemx = NULL;
+					return ret;
+				}
+				disallowed = true;
+			}
+
 			nvkm_falcon_pio_wr(&pmu->falcon, (u8 *)memx->seq_buf,
 					   0, 0, DMEM, memx->base, byte_len,
 					   0, false);
@@ -171,6 +184,10 @@ nvkm_memx_fini(struct nvkm_memx **pmemx, bool exec)
 			ret = nvkm_falcon_cmdq_send(pmu->hpq, &cmd.hdr,
 						    memx_seq_cb, pmu,
 						    msecs_to_jiffies(2000));
+
+			if (disallowed)
+				nvkm_pmu_pg_allow(pmu, 0);
+			mutex_unlock(&pmu->seq_mutex);
 		}
 		kfree(memx);
 		*pmemx = NULL;

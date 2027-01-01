@@ -73,6 +73,7 @@ struct gf100_gr {
 
 		struct mutex mutex;
 		u32 disable;
+		bool elpg_ctxsw_held;
 	} fecs;
 
 	struct {

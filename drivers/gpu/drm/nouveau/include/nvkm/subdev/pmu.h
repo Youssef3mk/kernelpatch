@@ -28,6 +28,7 @@ struct nvkm_pmu {
 	struct nvkm_vmm *vmm;
 	u16 sw_area_base;
 	u16 sw_area_size;
+	struct mutex seq_mutex;
 	struct mutex pg_mutex;
 	struct {
 		bool elpg;
@@ -74,6 +75,7 @@ int nvkm_pmu_pg_eng_buf(struct nvkm_pmu *, u8 buf_idx, bool load,
 int nvkm_pmu_pg_enable(struct nvkm_pmu *, u8 engine_id, bool enable);
 int nvkm_pmu_pg_disallow(struct nvkm_pmu *, u8 engine_id);
 int nvkm_pmu_pg_allow(struct nvkm_pmu *, u8 engine_id);
+void nvkm_pmu_pg_stat_log(struct nvkm_pmu *, u8 engine_id);
 
 int gt215_pmu_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_pmu **);
 int gf100_pmu_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_pmu **);

@@ -125,8 +125,16 @@ nvkm_falcon_msgq_exec(struct nvkm_falcon_msgq *msgq, struct nvfw_falcon_msg *hdr
 		return 0;
 	}
 
+	if (hdr->seq_id >= NVKM_FALCON_QMGR_SEQ_NUM) {
+		FLCNQ_ERR(msgq, "message for out-of-range sequence %02x",
+			  hdr->seq_id);
+		return -EINVAL;
+	}
+
+	mutex_lock(&msgq->qmgr->seq.mutex);
 	seq = &msgq->qmgr->seq.id[hdr->seq_id];
 	if (seq->state != SEQ_STATE_USED && seq->state != SEQ_STATE_CANCELLED) {
+		mutex_unlock(&msgq->qmgr->seq.mutex);
 		FLCNQ_ERR(msgq, "message for unknown sequence %08x", seq->id);
 		return -EINVAL;
 	}
@@ -138,10 +146,12 @@ nvkm_falcon_msgq_exec(struct nvkm_falcon_msgq *msgq, struct nvfw_falcon_msg *hdr
 
 	if (seq->async) {
 		nvkm_falcon_qmgr_seq_release(msgq->qmgr, seq);
+		mutex_unlock(&msgq->qmgr->seq.mutex);
 		return 0;
 	}
 
 	complete_all(&seq->done);
+	mutex_unlock(&msgq->qmgr->seq.mutex);
 	return 0;
 }
 

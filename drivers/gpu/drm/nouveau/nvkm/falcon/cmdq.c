@@ -155,8 +155,20 @@ nvkm_falcon_cmdq_send(struct nvkm_falcon_cmdq *cmdq, struct nvfw_falcon_cmd *cmd
 
 	if (!seq->async) {
 		if (!wait_for_completion_timeout(&seq->done, timeout)) {
-			FLCNQ_ERR(cmdq, "timeout waiting for reply");
-			return -ETIMEDOUT;
+			mutex_lock(&cmdq->qmgr->seq.mutex);
+			if (completion_done(&seq->done)) {
+				ret = seq->result;
+				nvkm_falcon_qmgr_seq_release(cmdq->qmgr, seq);
+			} else {
+				seq->callback = NULL;
+				seq->async = true;
+				seq->state = SEQ_STATE_CANCELLED;
+				ret = -ETIMEDOUT;
+			}
+			mutex_unlock(&cmdq->qmgr->seq.mutex);
+			if (ret == -ETIMEDOUT)
+				FLCNQ_ERR(cmdq, "timeout waiting for reply");
+			return ret;
 		}
 		ret = seq->result;
 		nvkm_falcon_qmgr_seq_release(cmdq->qmgr, seq);

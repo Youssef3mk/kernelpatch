@@ -121,6 +121,7 @@ nvkm_pmu_dtor(struct nvkm_subdev *subdev)
 	nvkm_memory_unref(&pmu->img_mem);
 	kfree(pmu->img);
 	mutex_destroy(&pmu->pg_mutex);
+	mutex_destroy(&pmu->seq_mutex);
 	mutex_destroy(&pmu->send.mutex);
 	return nvkm_pmu(subdev);
 }
@@ -142,6 +143,7 @@ nvkm_pmu_ctor(const struct nvkm_pmu_fwif *fwif, struct nvkm_device *device,
 	nvkm_subdev_ctor(&nvkm_pmu, device, type, inst, &pmu->subdev);
 
 	mutex_init(&pmu->send.mutex);
+	mutex_init(&pmu->seq_mutex);
 	mutex_init(&pmu->pg_mutex);
 
 	INIT_WORK(&pmu->recv.work, nvkm_pmu_recv);

@@ -23,6 +23,7 @@ struct nvkm_falcon {
 
 	struct mutex mutex;
 	struct mutex dmem_mutex;
+	spinlock_t pio_lock;
 	bool oneinit;
 
 	struct nvkm_subdev *user;

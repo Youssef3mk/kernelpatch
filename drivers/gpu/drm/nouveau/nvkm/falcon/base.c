@@ -142,6 +142,7 @@ nvkm_falcon_pio_rd(struct nvkm_falcon *falcon, u8 port, enum nvkm_falcon_mem mem
 {
 	const struct nvkm_falcon_func_pio *pio = nvkm_falcon_pio(falcon, &mem_type, &mem_base);
 	const char *type = nvkm_falcon_mem(mem_type);
+	unsigned long flags;
 	int xfer_len;
 
 	if (WARN_ON(!pio || !pio->rd))
@@ -151,6 +152,7 @@ nvkm_falcon_pio_rd(struct nvkm_falcon *falcon, u8 port, enum nvkm_falcon_mem mem
 	if (WARN_ON(!len || (len & (pio->min - 1))))
 		return -EINVAL;
 
+	spin_lock_irqsave(&falcon->pio_lock, flags);
 	pio->rd_init(falcon, port, mem_base);
 	do {
 		xfer_len = min(len, pio->max);
@@ -167,6 +169,7 @@ nvkm_falcon_pio_rd(struct nvkm_falcon *falcon, u8 port, enum nvkm_falcon_mem mem
 		img += xfer_len;
 		len -= xfer_len;
 	} while (len);
+	spin_unlock_irqrestore(&falcon->pio_lock, flags);
 
 	return 0;
 }
@@ -177,6 +180,7 @@ nvkm_falcon_pio_wr(struct nvkm_falcon *falcon, const u8 *img, u32 img_base, u8 p
 {
 	const struct nvkm_falcon_func_pio *pio = nvkm_falcon_pio(falcon, &mem_type, &mem_base);
 	const char *type = nvkm_falcon_mem(mem_type);
+	unsigned long flags;
 	int xfer_len;
 
 	if (WARN_ON(!pio || !pio->wr))
@@ -186,6 +190,7 @@ nvkm_falcon_pio_wr(struct nvkm_falcon *falcon, const u8 *img, u32 img_base, u8 p
 	if (WARN_ON(!len || (len & (pio->min - 1))))
 		return -EINVAL;
 
+	spin_lock_irqsave(&falcon->pio_lock, flags);
 	pio->wr_init(falcon, port, sec, mem_base);
 	do {
 		xfer_len = min(len, pio->max);
@@ -204,6 +209,7 @@ nvkm_falcon_pio_wr(struct nvkm_falcon *falcon, const u8 *img, u32 img_base, u8 p
 		img += xfer_len;
 		len -= xfer_len;
 	} while (len);
+	spin_unlock_irqrestore(&falcon->pio_lock, flags);
 
 	return 0;
 }
@@ -334,5 +340,6 @@ nvkm_falcon_ctor(const struct nvkm_falcon_func *func,
 	falcon->addr2 = func->addr2;
 	mutex_init(&falcon->mutex);
 	mutex_init(&falcon->dmem_mutex);
+	spin_lock_init(&falcon->pio_lock);
 	return 0;
 }
