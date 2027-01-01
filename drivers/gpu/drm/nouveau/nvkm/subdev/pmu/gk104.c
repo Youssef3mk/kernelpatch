@@ -275,11 +275,15 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	nvkm_wr32(device, 0x10a104, GK104_PMU_BL_IMEM_OFFSET);
 	nvkm_wr32(device, 0x10a100, 0x00000002);
 
-	/* Wait for init message in MSGQ (0x10a4c8 != 0x10a4cc). */
+	/*
+	 * Wait for init message in MSGQ. PMU writes TAIL (0x10a4cc) before HEAD
+	 * (0x10a4c8) during queue initialization while HEAD is still 0, so
+	 * wait until both pointers are non-zero and differ.
+	 */
 	if (nvkm_msec(device, 2000,
 		head = nvkm_rd32(device, 0x10a4c8);
 		tail = nvkm_rd32(device, 0x10a4cc);
-		if (head != tail)
+		if (head && tail && head != tail)
 			break;
 	) < 0) {
 		u32 tidx = nvkm_rd32(device, 0x10a148);
@@ -336,8 +340,16 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	    init.hdr.size < sizeof(init) ||
 	    init.msg_type != NV_PMU_INIT_MSG_INIT ||
 	    !init.queue_base ||
-	    !init.queue_size[0] || !init.queue_size[1] || !init.queue_size[4])
+	    !init.queue_size[0] || !init.queue_size[1] || !init.queue_size[4]) {
+		nvkm_error(subdev,
+			   "PMU bad init msg: head=%04x tail=%04x unit=%u size=%u type=%u qbase=%04x qsz=%04x/%04x/%04x sw=%04x+%04x\n",
+			   head, tail, init.hdr.unit_id, init.hdr.size,
+			   init.msg_type, init.queue_base, init.queue_size[0],
+			   init.queue_size[1], init.queue_size[4],
+			   init.sw_managed_area_offset,
+			   init.sw_managed_area_size);
 		return gk104_pmu_fw_fallback(pmu, "invalid init message", -EINVAL);
+	}
 
 	hpq_off = init.queue_base;
 	lpq_off = hpq_off + init.queue_size[0];
@@ -416,10 +428,12 @@ gk104_pmu_fw_intr(struct nvkm_pmu *pmu)
 	struct nvkm_subdev *subdev = &pmu->subdev;
 	struct nvkm_device *device = subdev->device;
 	u32 disp = nvkm_rd32(device, 0x10a01c);
-	u32 intr = nvkm_rd32(device, 0x10a008) & disp & ~(disp >> 16);
+	u32 mask = nvkm_rd32(device, 0x10a018);
+	u32 intr = nvkm_rd32(device, 0x10a008) & mask & disp & ~(disp >> 16);
 
 	if (intr & 0x00000040) {
-		schedule_work(&pmu->recv.work);
+		if (pmu->initmsg_received)
+			schedule_work(&pmu->recv.work);
 		nvkm_wr32(device, 0x10a004, 0x00000040);
 		intr &= ~0x00000040;
 	}
@@ -440,6 +454,8 @@ gk104_pmu_fw_intr(struct nvkm_pmu *pmu)
 static void
 gk104_pmu_fw_recv(struct nvkm_pmu *pmu)
 {
+	if (!pmu->initmsg_received)
+		return;
 	nvkm_falcon_msgq_recv(pmu->msgq);
 }
 
