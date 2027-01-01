@@ -2247,7 +2247,7 @@ gf100_gr_elpg_zbc_upload(struct gf100_gr *gr)
 	size = min_t(u32, size, GF100_GR_ELPG_ZBC_MAX_BYTES);
 
 	if (!gr->elpg.zbc_mem) {
-		ret = nvkm_memory_new(device, NVKM_MEM_TARGET_NCOH, PAGE_SIZE,
+		ret = nvkm_memory_new(device, NVKM_MEM_TARGET_INST, PAGE_SIZE,
 				      PAGE_SIZE, true, &gr->elpg.zbc_mem);
 		if (ret)
 			return ret;
