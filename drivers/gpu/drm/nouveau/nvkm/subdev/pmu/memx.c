@@ -151,7 +151,7 @@ nvkm_memx_fini(struct nvkm_memx **pmemx, bool exec)
 				.hdr.unit_id = GK104_PMU_UNIT_SEQ,
 				.hdr.size = sizeof(cmd),
 			};
-			bool disallowed = false;
+			bool gr_disallowed = false, ms_disallowed = false;
 			u32 byte_len;
 
 			memx_seq_push(memx, 0x00020016);
@@ -173,7 +173,17 @@ nvkm_memx_fini(struct nvkm_memx **pmemx, bool exec)
 					*pmemx = NULL;
 					return ret;
 				}
-				disallowed = true;
+				gr_disallowed = true;
+
+				ret = nvkm_pmu_pg_disallow(pmu, 4);
+				if (ret) {
+					nvkm_pmu_pg_allow(pmu, 0);
+					mutex_unlock(&pmu->seq_mutex);
+					kfree(memx);
+					*pmemx = NULL;
+					return ret;
+				}
+				ms_disallowed = true;
 			}
 
 			nvkm_falcon_pio_wr(&pmu->falcon, (u8 *)memx->seq_buf,
@@ -185,7 +195,9 @@ nvkm_memx_fini(struct nvkm_memx **pmemx, bool exec)
 						    memx_seq_cb, pmu,
 						    msecs_to_jiffies(2000));
 
-			if (disallowed)
+			if (ms_disallowed)
+				nvkm_pmu_pg_allow(pmu, 4);
+			if (gr_disallowed)
 				nvkm_pmu_pg_allow(pmu, 0);
 			mutex_unlock(&pmu->seq_mutex);
 		}

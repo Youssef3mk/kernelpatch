@@ -23,8 +23,25 @@
 
 #include <core/gpuobj.h>
 #include <subdev/mc.h>
+#include <subdev/pmu.h>
 #include <subdev/timer.h>
 #include <engine/fifo.h>
+
+static bool
+nvkm_falcon_is_ms_video(const struct nvkm_engine *engine)
+{
+	if (engine->subdev.device->chipset != 0xe4)
+		return false;
+
+	switch (engine->subdev.type) {
+	case NVKM_ENGINE_MSVLD:
+	case NVKM_ENGINE_MSPDEC:
+	case NVKM_ENGINE_MSPPP:
+		return true;
+	default:
+		return false;
+	}
+}
 
 static int
 nvkm_falcon_oclass_get(struct nvkm_oclass *oclass, int index)
@@ -109,8 +126,19 @@ nvkm_falcon_fini(struct nvkm_engine *engine, enum nvkm_suspend_state suspend)
 	}
 
 	if (nvkm_mc_enabled(device, engine->subdev.type, engine->subdev.inst)) {
+		bool held = false;
+
+		if (nvkm_falcon_is_ms_video(engine) && device->pmu) {
+			if (nvkm_pmu_pg_disallow(device->pmu, 4))
+				nvkm_warn(&engine->subdev,
+					  "MS ELPG disallow failed during fini\n");
+			else
+				held = true;
+		}
 		nvkm_mask(device, base + 0x048, 0x00000003, 0x00000000);
 		nvkm_wr32(device, base + 0x014, 0xffffffff);
+		if (held)
+			nvkm_pmu_pg_allow(device->pmu, 4);
 	}
 	return 0;
 }
@@ -165,7 +193,15 @@ nvkm_falcon_init(struct nvkm_engine *engine)
 	const struct firmware *fw;
 	char name[32] = "internal";
 	const u32 base = falcon->addr;
-	int ret, i;
+	bool ms_held = false;
+	int ret = 0, i;
+
+	if (nvkm_falcon_is_ms_video(engine) && device->pmu) {
+		ret = nvkm_pmu_pg_disallow(device->pmu, 4);
+		if (ret)
+			return ret;
+		ms_held = true;
+	}
 
 	/* wait for 'uc halted' to be signalled before continuing */
 	if (falcon->secret && falcon->version < 4) {
@@ -215,14 +251,17 @@ nvkm_falcon_init(struct nvkm_engine *engine)
 		ret = request_firmware(&fw, name, device->dev);
 		if (ret) {
 			nvkm_error(subdev, "unable to load firmware data\n");
-			return -ENODEV;
+			ret = -ENODEV;
+			goto out_allow;
 		}
 
 		falcon->data.data = vmemdup(fw->data, fw->size);
 		falcon->data.size = fw->size;
 		release_firmware(fw);
-		if (!falcon->data.data)
-			return -ENOMEM;
+		if (!falcon->data.data) {
+			ret = -ENOMEM;
+			goto out_allow;
+		}
 
 		snprintf(name, sizeof(name), "nouveau/nv%02x_fuc%03xc",
 			 device->chipset, falcon->addr >> 12);
@@ -230,14 +269,17 @@ nvkm_falcon_init(struct nvkm_engine *engine)
 		ret = request_firmware(&fw, name, device->dev);
 		if (ret) {
 			nvkm_error(subdev, "unable to load firmware code\n");
-			return -ENODEV;
+			ret = -ENODEV;
+			goto out_allow;
 		}
 
 		falcon->code.data = vmemdup(fw->data, fw->size);
 		falcon->code.size = fw->size;
 		release_firmware(fw);
-		if (!falcon->code.data)
-			return -ENOMEM;
+		if (!falcon->code.data) {
+			ret = -ENOMEM;
+			goto out_allow;
+		}
 	}
 
 	nvkm_debug(subdev, "firmware: %s (%s)\n", name, falcon->data.data ?
@@ -250,7 +292,7 @@ nvkm_falcon_init(struct nvkm_engine *engine)
 				      &falcon->core);
 		if (ret) {
 			nvkm_error(subdev, "core allocation failed, %d\n", ret);
-			return ret;
+			goto out_allow;
 		}
 
 		nvkm_kmap(falcon->core);
@@ -274,7 +316,8 @@ nvkm_falcon_init(struct nvkm_engine *engine)
 		if (falcon->code.size > falcon->code.limit ||
 		    falcon->data.size > falcon->data.limit) {
 			nvkm_error(subdev, "ucode exceeds falcon limit(s)\n");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto out_allow;
 		}
 
 		if (falcon->version < 3) {
@@ -314,7 +357,11 @@ nvkm_falcon_init(struct nvkm_engine *engine)
 
 	if (falcon->func->init)
 		falcon->func->init(falcon);
-	return 0;
+	ret = 0;
+out_allow:
+	if (ms_held)
+		nvkm_pmu_pg_allow(device->pmu, 4);
+	return ret;
 }
 
 static void *

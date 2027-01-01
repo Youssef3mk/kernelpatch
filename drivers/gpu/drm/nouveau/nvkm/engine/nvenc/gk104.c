@@ -7,6 +7,7 @@
 #include <core/memory.h>
 #include <core/object.h>
 #include <subdev/mc.h>
+#include <subdev/pmu.h>
 #include <subdev/timer.h>
 #include <subdev/top.h>
 
@@ -97,9 +98,20 @@ gk104_nvenc_fini(struct nvkm_engine *engine, enum nvkm_suspend_state suspend)
 
 	nvkm_mc_intr_mask(device, subdev->type, subdev->inst, false);
 	if (nvkm_mc_enabled(device, subdev->type, subdev->inst)) {
+		bool held = false;
+
+		if (device->chipset == 0xe4 && device->pmu) {
+			if (nvkm_pmu_pg_disallow(device->pmu, 4))
+				nvkm_warn(subdev,
+					  "MS ELPG disallow failed during fini\n");
+			else
+				held = true;
+		}
 		nvkm_mask(device, base + 0x048, 0x00000003, 0x00000000);
 		nvkm_wr32(device, base + 0x014, 0xffffffff);
 		nvkm_mc_disable(device, subdev->type, subdev->inst);
+		if (held)
+			nvkm_pmu_pg_allow(device->pmu, 4);
 	}
 
 	return 0;
@@ -112,11 +124,19 @@ gk104_nvenc_init(struct nvkm_engine *engine)
 	struct nvkm_subdev *subdev = &engine->subdev;
 	struct nvkm_device *device = subdev->device;
 	const u32 base = nvenc->addr;
+	bool ms_held = false;
 	int ret, i;
 
 	if (!nvenc->core) {
 		nvkm_error(subdev, "firmware not loaded\n");
 		return -ENOENT;
+	}
+
+	if (device->chipset == 0xe4 && device->pmu) {
+		ret = nvkm_pmu_pg_disallow(device->pmu, 4);
+		if (ret)
+			return ret;
+		ms_held = true;
 	}
 
 	if (nvkm_mc_enabled(device, subdev->type, subdev->inst)) {
@@ -129,8 +149,10 @@ gk104_nvenc_init(struct nvkm_engine *engine)
 	if (nvkm_msec(device, 2000,
 		if (!(nvkm_rd32(device, base + 0x10c) & 0x00000006))
 			break;
-	) < 0)
-		return -ETIMEDOUT;
+	) < 0) {
+		ret = -ETIMEDOUT;
+		goto out_allow;
+	}
 
 	nvkm_wr32(device, base + 0x040, 0x00000000);
 	nvkm_wr32(device, base + 0x084, nvkm_rd32(device, 0x000000));
@@ -146,19 +168,23 @@ gk104_nvenc_init(struct nvkm_engine *engine)
 	/* Upload resident DMEM (0xb200..0xb2ff) and resident IMEM (0x000..0x3ff). */
 	ret = gk104_nvenc_dma(nvenc, 0x00000000, 0x0000b200, 0x00006600);
 	if (ret)
-		return ret;
+		goto out_allow;
 
 	for (i = 0; i < 0x400; i += 0x100) {
 		ret = gk104_nvenc_dma(nvenc, i, i, 0x00006610);
 		if (ret)
-			return ret;
+			goto out_allow;
 	}
 
 	nvkm_wr32(device, base + 0x104, 0x00000000);
 	nvkm_wr32(device, base + 0x100, 0x00000002);
 	nvkm_wr32(device, base + 0x048, 0x00000003);
 	nvkm_mc_intr_mask(device, subdev->type, subdev->inst, true);
-	return 0;
+	ret = 0;
+out_allow:
+	if (ms_held)
+		nvkm_pmu_pg_allow(device->pmu, 4);
+	return ret;
 }
 
 static int

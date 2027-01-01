@@ -34,6 +34,7 @@ struct nvkm_pmu {
 		bool elpg;
 		bool gr_enabled;
 		bool ms_enabled;
+		bool gr_dbg_hold;
 		u32 gr_disallow;
 		u32 ms_disallow;
 		u16 gr_stat_off;
@@ -72,10 +73,25 @@ int nvkm_pmu_vmm_map(struct nvkm_pmu *, struct nvkm_memory *, u32 size,
 void nvkm_pmu_vmm_unmap(struct nvkm_pmu *, struct nvkm_vma **);
 int nvkm_pmu_pg_eng_buf(struct nvkm_pmu *, u8 buf_idx, bool load,
 			u64 dma_addr, u32 size);
+struct nvkm_pmu_pg_info {
+	bool elpg;
+	bool enabled;
+	bool dbg_hold;
+	u32 disallow;
+	u32 idlefilth;
+	u16 stat_off;
+	u8 stat_size;
+	u32 stat[16];
+	bool stat_valid;
+};
+
 int nvkm_pmu_pg_enable(struct nvkm_pmu *, u8 engine_id, bool enable);
+int nvkm_pmu_pg_ms_enable(struct nvkm_pmu *, bool enable);
 int nvkm_pmu_pg_disallow(struct nvkm_pmu *, u8 engine_id);
 int nvkm_pmu_pg_allow(struct nvkm_pmu *, u8 engine_id);
 void nvkm_pmu_pg_stat_log(struct nvkm_pmu *, u8 engine_id);
+int nvkm_pmu_pg_info(struct nvkm_pmu *, u8 engine_id, struct nvkm_pmu_pg_info *);
+int nvkm_pmu_pg_dbg_set(struct nvkm_pmu *, u8 engine_id, bool enable);
 
 int gt215_pmu_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_pmu **);
 int gf100_pmu_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_pmu **);
