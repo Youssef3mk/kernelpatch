@@ -120,6 +120,16 @@ struct gf100_gr {
 	struct nvkm_memory *attrib_cb;
 	struct nvkm_memory *unknown;
 
+	struct {
+		struct nvkm_memory *reglist_mem;
+		struct nvkm_vma *reglist_vma;
+		u32 reglist_size;
+		struct nvkm_memory *zbc_mem;
+		struct nvkm_vma *zbc_vma;
+		u32 zbc_size;
+		bool active;
+	} elpg;
+
 	u8 screen_tile_row_offset;
 	u8 tile[TPC_MAX];
 

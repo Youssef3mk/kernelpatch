@@ -111,10 +111,19 @@ close:
 	return ret;
 }
 
+/* specifies that message is an unsolicited event from falcon */
+#define MSG_FLAGS_EVENT BIT(2)
+
 static int
 nvkm_falcon_msgq_exec(struct nvkm_falcon_msgq *msgq, struct nvfw_falcon_msg *hdr)
 {
 	struct nvkm_falcon_qmgr_seq *seq;
+
+	if (hdr->ctrl_flags & MSG_FLAGS_EVENT) {
+		FLCNQ_DBG(msgq, "event unit=%02x size=%02x",
+			  hdr->unit_id, hdr->size);
+		return 0;
+	}
 
 	seq = &msgq->qmgr->seq.id[hdr->seq_id];
 	if (seq->state != SEQ_STATE_USED && seq->state != SEQ_STATE_CANCELLED) {

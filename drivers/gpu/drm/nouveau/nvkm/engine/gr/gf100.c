@@ -92,7 +92,15 @@ gf100_gr_zbc_color_get(struct gf100_gr *gr, int format,
 	memcpy(gr->zbc_color[zbc].l2, l2, sizeof(gr->zbc_color[zbc].l2));
 	gr->zbc_color[zbc].format = format;
 	nvkm_ltc_zbc_color_get(ltc, zbc, l2);
-	gr->func->zbc->clear_color(gr, zbc);
+	if (gr->elpg.active) {
+		struct nvkm_pmu *pmu = gr->base.engine.subdev.device->pmu;
+
+		nvkm_pmu_pg_disallow(pmu, 0);
+		gr->func->zbc->clear_color(gr, zbc);
+		nvkm_pmu_pg_allow(pmu, 0);
+	} else {
+		gr->func->zbc->clear_color(gr, zbc);
+	}
 	return zbc;
 }
 
@@ -137,7 +145,15 @@ gf100_gr_zbc_depth_get(struct gf100_gr *gr, int format,
 	gr->zbc_depth[zbc].ds = ds;
 	gr->zbc_depth[zbc].l2 = l2;
 	nvkm_ltc_zbc_depth_get(ltc, zbc, l2);
-	gr->func->zbc->clear_depth(gr, zbc);
+	if (gr->elpg.active) {
+		struct nvkm_pmu *pmu = gr->base.engine.subdev.device->pmu;
+
+		nvkm_pmu_pg_disallow(pmu, 0);
+		gr->func->zbc->clear_depth(gr, zbc);
+		nvkm_pmu_pg_allow(pmu, 0);
+	} else {
+		gr->func->zbc->clear_depth(gr, zbc);
+	}
 	return zbc;
 }
 
@@ -156,6 +172,8 @@ struct gf100_gr_object {
 	struct nvkm_object object;
 	struct gf100_gr_chan *chan;
 };
+
+static int gf100_gr_elpg_zbc_upload(struct gf100_gr *);
 
 static int
 gf100_fermi_mthd_zbc_color(struct nvkm_object *object, void *data, u32 size)
@@ -192,6 +210,8 @@ gf100_fermi_mthd_zbc_color(struct nvkm_object *object, void *data, u32 size)
 							   args->v0.l2);
 			if (ret >= 0) {
 				args->v0.index = ret;
+				if (gr->elpg.active)
+					gf100_gr_elpg_zbc_upload(gr);
 				return 0;
 			}
 			break;
@@ -218,6 +238,8 @@ gf100_fermi_mthd_zbc_depth(struct nvkm_object *object, void *data, u32 size)
 			ret = gf100_gr_zbc_depth_get(gr, args->v0.format,
 							   args->v0.ds,
 							   args->v0.l2);
+			if (ret >= 0 && gr->elpg.active)
+				gf100_gr_elpg_zbc_upload(gr);
 			return (ret >= 0) ? 0 : -ENOSPC;
 		default:
 			return -EINVAL;
@@ -440,11 +462,26 @@ gf100_gr_chan_new(struct nvkm_gr *base, struct nvkm_chan *fifoch,
 	/* Generate golden context image. */
 	mutex_lock(&gr->fecs.mutex);
 	if (gr->data == NULL) {
+		struct nvkm_pmu *pmu = device->pmu;
+
+		if (gr->elpg.active)
+			nvkm_pmu_pg_disallow(pmu, 0);
 		ret = gf100_grctx_generate(gr, chan, fifoch->inst);
 		if (ret) {
+			if (gr->elpg.active)
+				nvkm_pmu_pg_allow(pmu, 0);
 			nvkm_error(&base->engine.subdev, "failed to construct context\n");
 			mutex_unlock(&gr->fecs.mutex);
 			return ret;
+		}
+		if (gr->elpg.active) {
+			if (gr->firmware && gr->elpg.reglist_vma) {
+				gf100_gr_fecs_set_reglist_bind_instance(gr,
+					nvkm_pmu_inst_bind_addr(pmu));
+				gf100_gr_fecs_set_reglist_virtual_address(gr,
+					gr->elpg.reglist_vma->addr);
+			}
+			nvkm_pmu_pg_allow(pmu, 0);
 		}
 	}
 	mutex_unlock(&gr->fecs.mutex);
@@ -779,12 +816,15 @@ static int
 gf100_gr_fecs_start_ctxsw(struct nvkm_gr *base)
 {
 	struct gf100_gr *gr = gf100_gr(base);
+	struct nvkm_pmu *pmu = gr->base.engine.subdev.device->pmu;
 	int ret = 0;
 
 	mutex_lock(&gr->fecs.mutex);
 	if (!--gr->fecs.disable) {
 		if (WARN_ON(ret = gf100_gr_fecs_ctrl_ctxsw(gr, 0x39)))
 			gr->fecs.disable++;
+		else if (gr->elpg.active)
+			nvkm_pmu_pg_allow(pmu, 0);
 	}
 	mutex_unlock(&gr->fecs.mutex);
 	return ret;
@@ -794,12 +834,24 @@ static int
 gf100_gr_fecs_stop_ctxsw(struct nvkm_gr *base)
 {
 	struct gf100_gr *gr = gf100_gr(base);
+	struct nvkm_pmu *pmu = gr->base.engine.subdev.device->pmu;
 	int ret = 0;
 
 	mutex_lock(&gr->fecs.mutex);
 	if (!gr->fecs.disable++) {
-		if (WARN_ON(ret = gf100_gr_fecs_ctrl_ctxsw(gr, 0x38)))
+		if (gr->elpg.active) {
+			ret = nvkm_pmu_pg_disallow(pmu, 0);
+			if (ret) {
+				gr->fecs.disable--;
+				mutex_unlock(&gr->fecs.mutex);
+				return ret;
+			}
+		}
+		if (WARN_ON(ret = gf100_gr_fecs_ctrl_ctxsw(gr, 0x38))) {
 			gr->fecs.disable--;
+			if (gr->elpg.active)
+				nvkm_pmu_pg_allow(pmu, 0);
+		}
 	}
 	mutex_unlock(&gr->fecs.mutex);
 	return ret;
@@ -910,23 +962,44 @@ gf100_gr_fecs_discover_reglist_image_size(struct gf100_gr *gr, u32 *psize)
 static int
 gf100_gr_fecs_elpg_bind(struct gf100_gr *gr)
 {
+	struct nvkm_subdev *subdev = &gr->base.engine.subdev;
+	struct nvkm_device *device = subdev->device;
+	struct nvkm_pmu *pmu = device->pmu;
 	u32 size;
 	int ret;
+
+	if (!nvkm_pmu_elpg_enabled(pmu))
+		return 0;
 
 	ret = gf100_gr_fecs_discover_reglist_image_size(gr, &size);
 	if (ret)
 		return ret;
 
-	/*XXX: We need to allocate + map the above into PMU's inst block,
-	 *     which which means we probably need a proper PMU before we
-	 *     even bother.
-	 */
+	if (!gr->elpg.reglist_mem) {
+		ret = nvkm_memory_new(device, NVKM_MEM_TARGET_INST,
+				      ALIGN(size, PAGE_SIZE), PAGE_SIZE,
+				      true, &gr->elpg.reglist_mem);
+		if (ret)
+			return ret;
+	}
 
-	ret = gf100_gr_fecs_set_reglist_bind_instance(gr, 0);
+	if (!gr->elpg.reglist_vma) {
+		ret = nvkm_pmu_vmm_map(pmu, gr->elpg.reglist_mem,
+				       ALIGN(size, PAGE_SIZE),
+				       &gr->elpg.reglist_vma);
+		if (ret)
+			return ret;
+	}
+
+	gr->elpg.reglist_size = size;
+
+	ret = gf100_gr_fecs_set_reglist_bind_instance(gr,
+						      nvkm_pmu_inst_bind_addr(pmu));
 	if (ret)
 		return ret;
 
-	return gf100_gr_fecs_set_reglist_virtual_address(gr, 0);
+	return gf100_gr_fecs_set_reglist_virtual_address(gr,
+							 gr->elpg.reglist_vma->addr);
 }
 
 static int
@@ -1827,10 +1900,10 @@ gf100_gr_init_ctxctl_ext(struct gf100_gr *gr)
 	 *     have here show RM enabling it on Kepler/Turing, but none
 	 *     of the GPUs between those.  NVGPU decides this by PCIID.
 	 */
-	if (0) {
+	if (nvkm_pmu_elpg_enabled(device->pmu)) {
 		ret = gf100_gr_fecs_elpg_bind(gr);
 		if (ret)
-			return ret;
+			nvkm_warn(subdev, "FECS ELPG bind failed (%d)\n", ret);
 	}
 
 	return 0;
@@ -2069,6 +2142,197 @@ gf100_gr_oneinit(struct nvkm_gr *base)
 	return gr->func->oneinit_sm_id(gr);
 }
 
+#define GF100_GR_ELPG_ZBC_MAX_BYTES 0x300
+
+struct gf100_gr_elpg_zbc_seq {
+	u32 buf[GF100_GR_ELPG_ZBC_MAX_BYTES / sizeof(u32)];
+	u32 pos;
+	u32 hdr_idx;
+	bool has_hdr;
+	bool full;
+};
+
+static void
+gf100_gr_zbc_seq_push(struct gf100_gr_elpg_zbc_seq *seq, u32 reg, u32 val)
+{
+	u32 max_words = ARRAY_SIZE(seq->buf);
+
+	if (seq->full)
+		return;
+
+	if (seq->has_hdr && (seq->pos & 63) > 61) {
+		seq->buf[seq->hdr_idx] =
+			((seq->pos - seq->hdr_idx) << 16) | 0x0021;
+		seq->has_hdr = false;
+		if ((seq->pos & 63) == 63) {
+			if (seq->pos + 6 > max_words) {
+				seq->full = true;
+				return;
+			}
+			seq->buf[seq->pos++] = 0x00010036;
+		}
+	}
+
+	if (!seq->has_hdr) {
+		if (seq->pos + 5 > max_words) {
+			seq->full = true;
+			return;
+		}
+		seq->hdr_idx = seq->pos++;
+		seq->has_hdr = true;
+	} else if (seq->pos + 4 > max_words) {
+		seq->full = true;
+		return;
+	}
+
+	seq->buf[seq->pos++] = reg;
+	seq->buf[seq->pos++] = val;
+}
+
+static int
+gf100_gr_elpg_zbc_upload(struct gf100_gr *gr)
+{
+	struct nvkm_subdev *subdev = &gr->base.engine.subdev;
+	struct nvkm_device *device = subdev->device;
+	struct nvkm_ltc *ltc = device->ltc;
+	struct nvkm_pmu *pmu = device->pmu;
+	struct gf100_gr_elpg_zbc_seq seq = {};
+	u32 i, size;
+	int ret;
+
+	if (!nvkm_pmu_elpg_enabled(pmu))
+		return -ENODEV;
+
+	for (i = ltc->zbc_color_min; i <= ltc->zbc_color_max; i++) {
+		if (!gr->zbc_color[i].format)
+			continue;
+		gf100_gr_zbc_seq_push(&seq, 0x17ea44, i);
+		gf100_gr_zbc_seq_push(&seq, 0x17ea48, gr->zbc_color[i].l2[0]);
+		gf100_gr_zbc_seq_push(&seq, 0x17ea4c, gr->zbc_color[i].l2[1]);
+		gf100_gr_zbc_seq_push(&seq, 0x17ea50, gr->zbc_color[i].l2[2]);
+		gf100_gr_zbc_seq_push(&seq, 0x17ea54, gr->zbc_color[i].l2[3]);
+		gf100_gr_zbc_seq_push(&seq, 0x405804, gr->zbc_color[i].ds[0]);
+		gf100_gr_zbc_seq_push(&seq, 0x405808, gr->zbc_color[i].ds[1]);
+		gf100_gr_zbc_seq_push(&seq, 0x40580c, gr->zbc_color[i].ds[2]);
+		gf100_gr_zbc_seq_push(&seq, 0x405810, gr->zbc_color[i].ds[3]);
+		gf100_gr_zbc_seq_push(&seq, 0x405814, gr->zbc_color[i].format);
+		gf100_gr_zbc_seq_push(&seq, 0x405820, i);
+		gf100_gr_zbc_seq_push(&seq, 0x405824, 0x00000004);
+	}
+
+	for (i = ltc->zbc_depth_min; i <= ltc->zbc_depth_max; i++) {
+		if (!gr->zbc_depth[i].format)
+			continue;
+		gf100_gr_zbc_seq_push(&seq, 0x17ea44, i);
+		gf100_gr_zbc_seq_push(&seq, 0x17ea58, gr->zbc_depth[i].l2);
+		gf100_gr_zbc_seq_push(&seq, 0x405818, gr->zbc_depth[i].ds);
+		gf100_gr_zbc_seq_push(&seq, 0x40581c, gr->zbc_depth[i].format);
+		gf100_gr_zbc_seq_push(&seq, 0x405820, i);
+		gf100_gr_zbc_seq_push(&seq, 0x405824, 0x00000005);
+	}
+
+	if (seq.full)
+		nvkm_warn(subdev, "ELPG ZBC script truncated at %u dwords\n", seq.pos);
+
+	if (seq.has_hdr)
+		seq.buf[seq.hdr_idx] =
+			((seq.pos - seq.hdr_idx) << 16) | 0x0021;
+
+	seq.buf[seq.pos++] = 0x00020016;
+	seq.buf[seq.pos++] = 0x00000000;
+
+	size = max_t(u32, ALIGN(seq.pos * sizeof(u32), 256), 0x200);
+	size = min_t(u32, size, GF100_GR_ELPG_ZBC_MAX_BYTES);
+
+	if (!gr->elpg.zbc_mem) {
+		ret = nvkm_memory_new(device, NVKM_MEM_TARGET_NCOH, PAGE_SIZE,
+				      PAGE_SIZE, true, &gr->elpg.zbc_mem);
+		if (ret)
+			return ret;
+	}
+
+	if (!gr->elpg.zbc_vma) {
+		ret = nvkm_pmu_vmm_map(pmu, gr->elpg.zbc_mem, PAGE_SIZE,
+				       &gr->elpg.zbc_vma);
+		if (ret)
+			return ret;
+	}
+
+	if (gr->elpg.active) {
+		ret = nvkm_pmu_pg_disallow(pmu, 0);
+		if (ret)
+			return ret;
+	}
+
+	nvkm_kmap(gr->elpg.zbc_mem);
+	for (i = 0; i < seq.pos; i++)
+		nvkm_wo32(gr->elpg.zbc_mem, i * 4, seq.buf[i]);
+	for (; i < size / 4; i++)
+		nvkm_wo32(gr->elpg.zbc_mem, i * 4, 0);
+	nvkm_done(gr->elpg.zbc_mem);
+
+	gr->elpg.zbc_size = size;
+	ret = nvkm_pmu_pg_eng_buf(pmu, 1, true, gr->elpg.zbc_vma->addr, size);
+
+	if (gr->elpg.active)
+		nvkm_pmu_pg_allow(pmu, 0);
+
+	return ret;
+}
+
+static void
+gf100_gr_elpg_init(struct gf100_gr *gr)
+{
+	struct nvkm_subdev *subdev = &gr->base.engine.subdev;
+	struct nvkm_pmu *pmu = subdev->device->pmu;
+	int ret;
+
+	if (!gr->firmware || !gr->elpg.reglist_vma ||
+	    !nvkm_pmu_elpg_enabled(pmu))
+		return;
+
+	ret = gf100_gr_elpg_zbc_upload(gr);
+	if (ret) {
+		nvkm_warn(subdev, "ELPG ZBC buffer load failed (%d)\n", ret);
+		return;
+	}
+
+	ret = nvkm_pmu_pg_eng_buf(pmu, 2, true, gr->elpg.reglist_vma->addr,
+				  gr->elpg.reglist_size);
+	if (ret) {
+		nvkm_warn(subdev, "ELPG reglist buffer load failed (%d)\n", ret);
+		nvkm_pmu_pg_eng_buf(pmu, 1, false, 0, 0);
+		return;
+	}
+
+	ret = nvkm_pmu_pg_enable(pmu, 0, true);
+	if (ret) {
+		nvkm_warn(subdev, "GR ELPG enable failed (%d)\n", ret);
+		nvkm_pmu_pg_eng_buf(pmu, 2, false, 0, 0);
+		nvkm_pmu_pg_eng_buf(pmu, 1, false, 0, 0);
+		return;
+	}
+
+	gr->elpg.active = true;
+	nvkm_info(subdev, "GR ELPG enabled (zbc va=%llx/%x, reglist va=%llx/%x)\n",
+		  gr->elpg.zbc_vma->addr, gr->elpg.zbc_size,
+		  gr->elpg.reglist_vma->addr, gr->elpg.reglist_size);
+}
+
+static void
+gf100_gr_elpg_fini(struct gf100_gr *gr)
+{
+	struct nvkm_pmu *pmu = gr->base.engine.subdev.device->pmu;
+
+	if (!gr->elpg.active)
+		return;
+
+	nvkm_pmu_pg_enable(pmu, 0, false);
+	nvkm_pmu_pg_eng_buf(pmu, 2, false, 0, 0);
+	nvkm_pmu_pg_eng_buf(pmu, 1, false, 0, 0);
+	gr->elpg.active = false;
+}
+
 static int
 gf100_gr_init_(struct nvkm_gr *base)
 {
@@ -2117,6 +2381,7 @@ gf100_gr_init_(struct nvkm_gr *base)
 		return ret;
 
 	nvkm_inth_allow(&subdev->inth);
+	gf100_gr_elpg_init(gr);
 	return 0;
 }
 
@@ -2125,6 +2390,8 @@ gf100_gr_fini(struct nvkm_gr *base, bool suspend)
 {
 	struct gf100_gr *gr = gf100_gr(base);
 	struct nvkm_subdev *subdev = &gr->base.engine.subdev;
+
+	gf100_gr_elpg_fini(gr);
 
 	nvkm_inth_block(&subdev->inth);
 
@@ -2137,6 +2404,12 @@ static void *
 gf100_gr_dtor(struct nvkm_gr *base)
 {
 	struct gf100_gr *gr = gf100_gr(base);
+	struct nvkm_pmu *pmu = gr->base.engine.subdev.device->pmu;
+
+	nvkm_pmu_vmm_unmap(pmu, &gr->elpg.reglist_vma);
+	nvkm_memory_unref(&gr->elpg.reglist_mem);
+	nvkm_pmu_vmm_unmap(pmu, &gr->elpg.zbc_vma);
+	nvkm_memory_unref(&gr->elpg.zbc_mem);
 
 	kfree(gr->data);
 

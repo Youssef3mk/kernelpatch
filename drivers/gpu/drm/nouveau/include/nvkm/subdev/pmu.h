@@ -4,6 +4,10 @@
 #include <core/subdev.h>
 #include <core/falcon.h>
 
+struct nvkm_memory;
+struct nvkm_vma;
+struct nvkm_vmm;
+
 struct nvkm_pmu {
 	const struct nvkm_pmu_func *func;
 	struct nvkm_subdev subdev;
@@ -20,8 +24,22 @@ struct nvkm_pmu {
 	u8 *img;
 	u32 img_size;
 	struct nvkm_memory *img_mem;
+	struct nvkm_memory *inst;
+	struct nvkm_vmm *vmm;
 	u16 sw_area_base;
 	u16 sw_area_size;
+	struct mutex pg_mutex;
+	struct {
+		bool elpg;
+		bool gr_enabled;
+		bool ms_enabled;
+		u32 gr_disallow;
+		u32 ms_disallow;
+		u16 gr_stat_off;
+		u16 ms_stat_off;
+		u8 gr_stat_size;
+		u8 ms_stat_size;
+	} pg;
 
 	struct {
 		struct mutex mutex;
@@ -46,6 +64,16 @@ int nvkm_pmu_send(struct nvkm_pmu *, u32 reply[2], u32 process,
 void nvkm_pmu_pgob(struct nvkm_pmu *, bool enable);
 bool nvkm_pmu_fan_controlled(struct nvkm_device *);
 int nvkm_pmu_pg_cmd(struct nvkm_pmu *, u8 engine_id, u8 msg);
+bool nvkm_pmu_elpg_enabled(struct nvkm_pmu *);
+u32 nvkm_pmu_inst_bind_addr(struct nvkm_pmu *);
+int nvkm_pmu_vmm_map(struct nvkm_pmu *, struct nvkm_memory *, u32 size,
+		     struct nvkm_vma **);
+void nvkm_pmu_vmm_unmap(struct nvkm_pmu *, struct nvkm_vma **);
+int nvkm_pmu_pg_eng_buf(struct nvkm_pmu *, u8 buf_idx, bool load,
+			u64 dma_addr, u32 size);
+int nvkm_pmu_pg_enable(struct nvkm_pmu *, u8 engine_id, bool enable);
+int nvkm_pmu_pg_disallow(struct nvkm_pmu *, u8 engine_id);
+int nvkm_pmu_pg_allow(struct nvkm_pmu *, u8 engine_id);
 
 int gt215_pmu_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_pmu **);
 int gf100_pmu_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_pmu **);
