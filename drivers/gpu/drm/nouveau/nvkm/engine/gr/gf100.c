@@ -174,6 +174,8 @@ struct gf100_gr_object {
 };
 
 static int gf100_gr_elpg_zbc_upload(struct gf100_gr *);
+static int gf100_gr_fecs_set_reglist_bind_instance(struct gf100_gr *, u32);
+static int gf100_gr_fecs_set_reglist_virtual_address(struct gf100_gr *, u64);
 
 static int
 gf100_fermi_mthd_zbc_color(struct nvkm_object *object, void *data, u32 size)
