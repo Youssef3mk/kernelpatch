@@ -48,6 +48,7 @@
 #include <core/pci.h>
 #include <core/tegra.h>
 #include <subdev/mc.h>
+#include <subdev/pmu.h>
 
 #include <nvif/driver.h>
 #include <nvif/fifo.h>
@@ -648,6 +649,28 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[NOUVEAU_HW_BUSY_ENGIN
 	if (!nvkm_mc_enabled(device, NVKM_SUBDEV_PMU, 0))
 		return;
 
+	/*
+	 * External GK104 PMU firmware (ELPG/AELPG/PERFMON) owns PPWR idle
+	 * counter slots 0..7 with its own signal masks and periodic clears.
+	 * Never overwrite those registers; serve sysfs reads from PERFMON.
+	 */
+	if (nvkm_pmu_owns_idle_counters(device->pmu)) {
+		u16 samples[6] = {};
+
+		if (!nvkm_pmu_perfmon_query(device->pmu, samples,
+					    NULL, NULL, NULL, NULL)) {
+			out_pct[NOUVEAU_PPWR_GR] =
+				min_t(u32, 100U, samples[2] / 100U);
+			out_pct[NOUVEAU_PPWR_FB] =
+				min_t(u32, 100U, samples[3] / 100U);
+			out_pct[NOUVEAU_PPWR_VDEC] =
+				min_t(u32, 100U, samples[1] / 100U);
+			out_pct[NOUVEAU_PPWR_VENC] =
+				min_t(u32, 100U, samples[5] / 100U);
+		}
+		return;
+	}
+
 	spin_lock_irqsave(&drm->hw_busy_lock, flags);
 	if ((nvkm_rd32(device, NOUVEAU_PPWR_IDLE_CTRL(0)) & 0x3U) != 0x3U) {
 		nouveau_hw_busy_arm_locked(drm, device);
@@ -817,7 +840,8 @@ nouveau_telemetry_init(struct drm_device *dev)
 	if (device->card_type >= NV_C0 && device->pmu) {
 		unsigned long flags;
 
-		if (nvkm_mc_enabled(device, NVKM_SUBDEV_PMU, 0)) {
+		if (nvkm_mc_enabled(device, NVKM_SUBDEV_PMU, 0) &&
+		    !nvkm_pmu_owns_idle_counters(device->pmu)) {
 			spin_lock_irqsave(&drm->hw_busy_lock, flags);
 			nouveau_hw_busy_arm_locked(drm, device);
 			spin_unlock_irqrestore(&drm->hw_busy_lock, flags);

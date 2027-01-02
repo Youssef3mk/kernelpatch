@@ -76,6 +76,7 @@ void nvkm_pmu_pgob(struct nvkm_pmu *, bool enable);
 bool nvkm_pmu_fan_controlled(struct nvkm_device *);
 int nvkm_pmu_pg_cmd(struct nvkm_pmu *, u8 engine_id, u8 msg);
 bool nvkm_pmu_elpg_enabled(struct nvkm_pmu *);
+bool nvkm_pmu_owns_idle_counters(struct nvkm_pmu *);
 u32 nvkm_pmu_inst_bind_addr(struct nvkm_pmu *);
 int nvkm_pmu_vmm_map(struct nvkm_pmu *, struct nvkm_memory *, u32 size,
 		     struct nvkm_vma **);

@@ -573,6 +573,13 @@ nvkm_pmu_elpg_enabled(struct nvkm_pmu *pmu)
 	       READ_ONCE(pmu->pg.elpg) && pmu->vmm && pmu->inst;
 }
 
+bool
+nvkm_pmu_owns_idle_counters(struct nvkm_pmu *pmu)
+{
+	return pmu && READ_ONCE(pmu->initmsg_received) &&
+	       (READ_ONCE(pmu->pg.elpg) || READ_ONCE(pmu->perfmon.enabled));
+}
+
 u32
 nvkm_pmu_inst_bind_addr(struct nvkm_pmu *pmu)
 {
