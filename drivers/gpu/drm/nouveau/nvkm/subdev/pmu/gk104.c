@@ -832,9 +832,82 @@ nvkm_pmu_pg_eng_buf(struct nvkm_pmu *pmu, u8 buf_idx, bool load,
 	}
 }
 
+static void
+gk104_pmu_ms_isohub_prog(struct nvkm_device *device)
+{
+	int head;
+
+	/*
+	 * Program ISOHUB mempool and DMI/ASR watermarks captured from NVIDIA
+	 * 390.157 for the GK104 Quadro K3100M (1920x1080 eDP on head 0) so
+	 * MSCG entry/exit keeps scanout fed without underflow flicker.
+	 */
+	nvkm_wr32(device, 0x62c03c, 0x000002f4);
+	nvkm_wr32(device, 0x625260, 0x000002e2);
+	nvkm_wr32(device, 0x62525c, 0x400000d7);
+	nvkm_wr32(device, 0x625230, 0x00008135);
+	nvkm_wr32(device, 0x62522c, 0xa0000001);
+	for (head = 1; head < 4; head++)
+		nvkm_wr32(device, 0x62522c + head * 0x800, 0x00000000);
+
+	/* Latch DMI/ASR settings (0x625008 bit 1 pulse). */
+	nvkm_mask(device, 0x625008, 0x00000002, 0x00000002);
+	nvkm_mask(device, 0x625008, 0x00000002, 0x00000000);
+
+	nvkm_wr32(device, 0x625248, 0x20001664);
+	for (head = 1; head < 4; head++)
+		nvkm_wr32(device, 0x625248 + head * 0x800, 0x00000000);
+}
+
+static void
+gk104_pmu_ms_pxbar_set(struct nvkm_device *device, bool enable)
+{
+	static const u32 regs[] = {
+		0x13c1d4, 0x13c154, 0x13c0d4, 0x13c054,
+		0x13c844, 0x13ec14,
+	};
+	u32 val = enable ? 0x00000001 : 0x00000000;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(regs); i++)
+		nvkm_mask(device, regs[i], 0x00000001, val);
+}
+
+static void
+gk104_pmu_ms_gate(struct nvkm_device *device, bool enable, bool full)
+{
+	int head;
+
+	if (enable) {
+		gk104_pmu_ms_pxbar_set(device, true);
+		nvkm_wr32(device, 0x62523c, 0x20001099);
+		nvkm_wr32(device, 0x625240, 0x00005b3a);
+		nvkm_wr32(device, 0x625244, 0x0000d2a2);
+		for (head = 1; head < 4; head++) {
+			u32 off = head * 0x800;
+
+			nvkm_wr32(device, 0x62523c + off, 0x00000000);
+			nvkm_wr32(device, 0x625240 + off, 0x00000000);
+			nvkm_wr32(device, 0x625244 + off, 0x00000000);
+		}
+		nvkm_mask(device, 0x625248, 0x20000000, 0x20000000);
+		nvkm_mask(device, 0x625008, 0x00000100, 0x00000100);
+	} else {
+		nvkm_mask(device, 0x625008, 0x00000100, 0x00000000);
+		nvkm_mask(device, 0x625248, 0x20000000, 0x00000000);
+		if (full) {
+			nvkm_wr32(device, 0x62523c, 0x00000000);
+			nvkm_wr32(device, 0x625240, 0x00000000);
+			nvkm_wr32(device, 0x625244, 0x00000000);
+		}
+		gk104_pmu_ms_pxbar_set(device, false);
+	}
+}
+
 int
 nvkm_pmu_pg_enable(struct nvkm_pmu *pmu, u8 engine_id, bool enable)
 {
+	struct nvkm_device *device;
 	bool *enabled;
 	u32 *disallow;
 	int ret = 0;
@@ -842,6 +915,7 @@ nvkm_pmu_pg_enable(struct nvkm_pmu *pmu, u8 engine_id, bool enable)
 	if (!pmu)
 		return 0;
 
+	device = pmu->subdev.device;
 	mutex_lock(&pmu->pg_mutex);
 	if (!nvkm_pmu_elpg_enabled(pmu) ||
 	    !gk104_pmu_pg_engine_slot(pmu, engine_id, &enabled, &disallow)) {
@@ -850,15 +924,23 @@ nvkm_pmu_pg_enable(struct nvkm_pmu *pmu, u8 engine_id, bool enable)
 	}
 
 	if (enable && !*enabled) {
-		if (!*disallow)
+		if (!*disallow) {
+			if (engine_id == GK104_PMU_PG_ENGINE_MS)
+				gk104_pmu_ms_gate(device, true, false);
 			ret = nvkm_pmu_pg_cmd(pmu, engine_id,
 					      GK104_PMU_PG_MSG_ALLOW);
+			if (ret && engine_id == GK104_PMU_PG_ENGINE_MS)
+				gk104_pmu_ms_gate(device, false, false);
+		}
 		if (!ret)
 			*enabled = true;
 	} else if (!enable && *enabled) {
-		if (!*disallow)
+		if (!*disallow) {
 			ret = nvkm_pmu_pg_cmd(pmu, engine_id,
 					      GK104_PMU_PG_MSG_DISALLOW);
+			if (engine_id == GK104_PMU_PG_ENGINE_MS)
+				gk104_pmu_ms_gate(device, false, false);
+		}
 		*enabled = false;
 	}
 	mutex_unlock(&pmu->pg_mutex);
@@ -868,6 +950,7 @@ nvkm_pmu_pg_enable(struct nvkm_pmu *pmu, u8 engine_id, bool enable)
 int
 nvkm_pmu_pg_disallow(struct nvkm_pmu *pmu, u8 engine_id)
 {
+	struct nvkm_device *device;
 	bool *enabled;
 	u32 *disallow;
 	int ret = 0;
@@ -875,6 +958,7 @@ nvkm_pmu_pg_disallow(struct nvkm_pmu *pmu, u8 engine_id)
 	if (!pmu)
 		return 0;
 
+	device = pmu->subdev.device;
 	mutex_lock(&pmu->pg_mutex);
 	if (!nvkm_pmu_elpg_enabled(pmu) ||
 	    !gk104_pmu_pg_engine_slot(pmu, engine_id, &enabled, &disallow)) {
@@ -888,6 +972,8 @@ nvkm_pmu_pg_disallow(struct nvkm_pmu *pmu, u8 engine_id)
 			mutex_unlock(&pmu->pg_mutex);
 			return ret;
 		}
+		if (engine_id == GK104_PMU_PG_ENGINE_MS)
+			gk104_pmu_ms_gate(device, false, false);
 	}
 	(*disallow)++;
 	mutex_unlock(&pmu->pg_mutex);
@@ -897,6 +983,7 @@ nvkm_pmu_pg_disallow(struct nvkm_pmu *pmu, u8 engine_id)
 int
 nvkm_pmu_pg_allow(struct nvkm_pmu *pmu, u8 engine_id)
 {
+	struct nvkm_device *device;
 	bool *enabled;
 	u32 *disallow;
 	int ret = 0;
@@ -904,6 +991,7 @@ nvkm_pmu_pg_allow(struct nvkm_pmu *pmu, u8 engine_id)
 	if (!pmu)
 		return 0;
 
+	device = pmu->subdev.device;
 	mutex_lock(&pmu->pg_mutex);
 	if (!nvkm_pmu_elpg_enabled(pmu) ||
 	    !gk104_pmu_pg_engine_slot(pmu, engine_id, &enabled, &disallow)) {
@@ -916,8 +1004,13 @@ nvkm_pmu_pg_allow(struct nvkm_pmu *pmu, u8 engine_id)
 		return 0;
 	}
 
-	if (--(*disallow) == 0 && *enabled)
+	if (--(*disallow) == 0 && *enabled) {
+		if (engine_id == GK104_PMU_PG_ENGINE_MS)
+			gk104_pmu_ms_gate(device, true, false);
 		ret = nvkm_pmu_pg_cmd(pmu, engine_id, GK104_PMU_PG_MSG_ALLOW);
+		if (ret && engine_id == GK104_PMU_PG_ENGINE_MS)
+			gk104_pmu_ms_gate(device, false, false);
+	}
 
 	mutex_unlock(&pmu->pg_mutex);
 	return ret;
@@ -965,11 +1058,13 @@ nvkm_pmu_pg_stat_log(struct nvkm_pmu *pmu, u8 engine_id)
 int
 nvkm_pmu_pg_ms_enable(struct nvkm_pmu *pmu, bool enable)
 {
+	struct nvkm_device *device;
 	int ret = 0;
 
 	if (!pmu)
 		return 0;
 
+	device = pmu->subdev.device;
 	mutex_lock(&pmu->pg_mutex);
 	if (enable) {
 		if (!nvkm_pmu_elpg_enabled(pmu)) {
@@ -979,15 +1074,21 @@ nvkm_pmu_pg_ms_enable(struct nvkm_pmu *pmu, bool enable)
 		if (pmu->pg.ms_enabled)
 			goto out;
 
+		gk104_pmu_ms_isohub_prog(device);
+		gk104_pmu_ms_gate(device, true, false);
+
 		ret = gk104_pmu_pg_aelpg(pmu, 8, GK104_PMU_PG_ENGINE_MS,
 					 0x112f, 0);
-		if (ret)
+		if (ret) {
+			gk104_pmu_ms_gate(device, false, true);
 			goto out;
+		}
 
 		if (!pmu->pg.ms_disallow) {
 			ret = nvkm_pmu_pg_cmd(pmu, GK104_PMU_PG_ENGINE_MS,
 					      GK104_PMU_PG_MSG_ALLOW);
 			if (ret) {
+				gk104_pmu_ms_gate(device, false, true);
 				gk104_pmu_pg_aelpg(pmu, 8,
 						   GK104_PMU_PG_ENGINE_MS,
 						   0x512f, 0);
@@ -996,6 +1097,8 @@ nvkm_pmu_pg_ms_enable(struct nvkm_pmu *pmu, bool enable)
 						   0, 0);
 				goto out;
 			}
+		} else {
+			gk104_pmu_ms_gate(device, false, false);
 		}
 		pmu->pg.ms_enabled = true;
 	} else {
@@ -1008,10 +1111,13 @@ nvkm_pmu_pg_ms_enable(struct nvkm_pmu *pmu, bool enable)
 				ret = nvkm_pmu_pg_cmd(pmu,
 						      GK104_PMU_PG_ENGINE_MS,
 						      GK104_PMU_PG_MSG_DISALLOW);
+			gk104_pmu_ms_gate(device, false, true);
 			gk104_pmu_pg_aelpg(pmu, 8, GK104_PMU_PG_ENGINE_MS,
 					   0x512f, 0);
 			gk104_pmu_pg_aelpg(pmu, 8, GK104_PMU_PG_ENGINE_MS,
 					   0, 0);
+		} else {
+			gk104_pmu_ms_gate(device, false, true);
 		}
 		pmu->pg.ms_enabled = false;
 	}
