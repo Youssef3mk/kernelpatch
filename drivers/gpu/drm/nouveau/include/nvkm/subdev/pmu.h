@@ -43,6 +43,14 @@ struct nvkm_pmu {
 		u8 ms_stat_size;
 		struct completion disallow_done[2];
 	} pg;
+	struct {
+		bool enabled;
+		struct completion init_done;
+		u32 events;
+		u8 last_dir;
+		u8 last_group;
+		u8 last_pct;
+	} perfmon;
 
 	struct {
 		struct mutex mutex;
@@ -93,6 +101,8 @@ int nvkm_pmu_pg_allow(struct nvkm_pmu *, u8 engine_id);
 void nvkm_pmu_pg_stat_log(struct nvkm_pmu *, u8 engine_id);
 int nvkm_pmu_pg_info(struct nvkm_pmu *, u8 engine_id, struct nvkm_pmu_pg_info *);
 int nvkm_pmu_pg_dbg_set(struct nvkm_pmu *, u8 engine_id, bool enable);
+int nvkm_pmu_perfmon_query(struct nvkm_pmu *, u16 samples[6], u32 *events,
+			   u8 *last_dir, u8 *last_group, u8 *last_pct);
 
 int gt215_pmu_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_pmu **);
 int gf100_pmu_new(struct nvkm_device *, enum nvkm_subdev_type, int inst, struct nvkm_pmu **);

@@ -241,7 +241,9 @@ gk104_pmu_fw_fallback(struct nvkm_pmu *pmu, const char *reason, int err)
 	return gt215_pmu_init(pmu);
 }
 
-static int gk104_pmu_pg_event(void *priv, struct nvfw_falcon_msg *hdr);
+static int gk104_pmu_fw_event(void *priv, struct nvfw_falcon_msg *hdr);
+static int gk104_pmu_perfmon_init(struct nvkm_pmu *pmu);
+static void gk104_pmu_perfmon_fini(struct nvkm_pmu *pmu);
 
 static int
 gk104_pmu_fw_init(struct nvkm_pmu *pmu)
@@ -253,6 +255,7 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	struct gk104_pmu_args args = {};
 	struct gk104_pmu_init_msg init = {};
 	bool elpg = nvkm_boolopt(device->cfgopt, "NvPmElpg", false);
+	bool perfmon = nvkm_boolopt(device->cfgopt, "NvPmuPerfmon", false);
 	u32 ctx_dma, head, tail;
 	u16 hpq_off, lpq_off, msgq_off;
 	u64 img_addr;
@@ -272,6 +275,12 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	pmu->pg.ms_stat_size = 0;
 	reinit_completion(&pmu->pg.disallow_done[0]);
 	reinit_completion(&pmu->pg.disallow_done[1]);
+	pmu->perfmon.enabled = false;
+	pmu->perfmon.events = 0;
+	pmu->perfmon.last_dir = 0;
+	pmu->perfmon.last_group = 0;
+	pmu->perfmon.last_pct = 0;
+	reinit_completion(&pmu->perfmon.init_done);
 
 	if (elpg) {
 		ret = gk104_pmu_vmm_init(pmu);
@@ -459,7 +468,7 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	nvkm_falcon_cmdq_init(pmu->hpq, 0, hpq_off, init.queue_size[0]);
 	nvkm_falcon_cmdq_init(pmu->lpq, 1, lpq_off, init.queue_size[1]);
 	nvkm_falcon_msgq_init(pmu->msgq, 0, msgq_off, init.queue_size[4]);
-	nvkm_falcon_msgq_set_event(pmu->msgq, gk104_pmu_pg_event, pmu);
+	nvkm_falcon_msgq_set_event(pmu->msgq, gk104_pmu_fw_event, pmu);
 	pmu->sw_area_base = init.sw_managed_area_offset;
 	pmu->sw_area_size = init.sw_managed_area_size;
 	pmu->initmsg_received = true;
@@ -476,6 +485,11 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 			nvkm_warn(subdev, "PMU ELPG init failed (%d)\n", ret);
 			nvkm_wr32(device, 0x10a8f0, 0x00000d00);
 		}
+	}
+	if (perfmon) {
+		ret = gk104_pmu_perfmon_init(pmu);
+		if (ret)
+			nvkm_warn(subdev, "PMU PERFMON init failed (%d)\n", ret);
 	}
 	return 0;
 }
@@ -1103,6 +1117,236 @@ out:
 	return ret;
 }
 
+static void
+gk104_pmu_idle_counters_init(struct nvkm_device *device)
+{
+	/* Configure PMU idle counters used by ELPG/AELPG and PERFMON. */
+	nvkm_wr32(device, 0x10a504, 0x00000020);
+	nvkm_mask(device, 0x10a50c, 0x00000003, 0x00000002);
+	nvkm_wr32(device, 0x10a514, 0x00020070);
+	nvkm_mask(device, 0x10a51c, 0x00000003, 0x00000002);
+	nvkm_wr32(device, 0x10a534, 0x00380001);
+	nvkm_mask(device, 0x10a53c, 0x00000003, 0x00000002);
+	nvkm_wr32(device, 0x10a544, 0x00000080);
+	nvkm_mask(device, 0x10a54c, 0x00000003, 0x00000002);
+	nvkm_wr32(device, 0x10a554, 0x20000000);
+	nvkm_mask(device, 0x10a55c, 0x00000003, 0x00000002);
+	nvkm_wr32(device, 0x10a564, 0x00020000);
+	nvkm_mask(device, 0x10a56c, 0x00000003, 0x00000002);
+	nvkm_mask(device, 0x10a57c, 0x00000003, 0x00000003);
+}
+
+#define GK104_PMU_UNIT_PERFMON		0x11
+#define GK104_PMU_PERFMON_CMD_INIT	0x00
+#define GK104_PMU_PERFMON_CMD_DEINIT	0x01
+#define GK104_PMU_PERFMON_CMD_STOP	0x03
+#define GK104_PMU_PERFMON_CMD_QUERY	0x04
+#define GK104_PMU_PERFMON_SENSORS	6
+
+struct gk104_pmu_dmem_rpc_cmd {
+	struct nvfw_falcon_cmd hdr;
+	u16 dmem_size;
+	u16 dmem_flags;
+	u32 dmem_off;
+};
+
+struct gk104_pmu_perfmon_sensor {
+	u8 counter_id;
+	u8 flags;
+	u16 sensor_flags;
+	u32 param0;
+	u32 param1;
+};
+
+struct gk104_pmu_perfmon_init_rpc {
+	u8 unit_id;
+	u8 cmd_id;
+	u8 flags;
+	u8 pad;
+	u32 reserved[2];
+	u32 sample_period_us;
+	u8 to_decrease_count;
+	u8 base_counter_id;
+	u8 samples_in_moving_avg;
+	u8 num_sensors;
+	struct gk104_pmu_perfmon_sensor sensors[12];
+};
+
+struct gk104_pmu_perfmon_query_rpc {
+	u8 unit_id;
+	u8 cmd_id;
+	u8 flags;
+	u8 pad;
+	u32 reserved[2];
+	u16 samples[12];
+};
+
+static int
+gk104_pmu_perfmon_event(struct nvkm_pmu *pmu, struct nvfw_falcon_msg *hdr)
+{
+	u8 *raw = (u8 *)hdr;
+
+	if (hdr->size < 8)
+		return 0;
+
+	switch (raw[4]) {
+	case 0x02:
+		complete_all(&pmu->perfmon.init_done);
+		break;
+	case 0x00:
+	case 0x01:
+		WRITE_ONCE(pmu->perfmon.last_dir, raw[4]);
+		WRITE_ONCE(pmu->perfmon.last_group, raw[6]);
+		WRITE_ONCE(pmu->perfmon.last_pct, raw[7]);
+		pmu->perfmon.events++;
+		break;
+	default:
+		break;
+	}
+	return 0;
+}
+
+static int
+gk104_pmu_fw_event(void *priv, struct nvfw_falcon_msg *hdr)
+{
+	struct nvkm_pmu *pmu = priv;
+
+	switch (hdr->unit_id) {
+	case GK104_PMU_UNIT_PG:
+		return gk104_pmu_pg_event(pmu, hdr);
+	case GK104_PMU_UNIT_PERFMON:
+		return gk104_pmu_perfmon_event(pmu, hdr);
+	default:
+		return 0;
+	}
+}
+
+static int
+gk104_pmu_perfmon_rpc(struct nvkm_pmu *pmu, void *payload, u16 size, u16 flags)
+{
+	struct gk104_pmu_dmem_rpc_cmd cmd = {
+		.hdr.unit_id = GK104_PMU_UNIT_PERFMON,
+		.hdr.size = sizeof(cmd),
+		.dmem_size = size,
+		.dmem_flags = flags,
+		.dmem_off = pmu->sw_area_base,
+	};
+	int ret;
+
+	if (!pmu->sw_area_base || pmu->sw_area_size < size)
+		return -ENOSPC;
+
+	mutex_lock(&pmu->seq_mutex);
+	if (!READ_ONCE(pmu->initmsg_received) || !pmu->lpq) {
+		mutex_unlock(&pmu->seq_mutex);
+		return -ENODEV;
+	}
+
+	ret = nvkm_falcon_pio_wr(&pmu->falcon, payload, 0, 0, DMEM,
+				 pmu->sw_area_base, size, 0, false);
+	if (ret) {
+		mutex_unlock(&pmu->seq_mutex);
+		return ret;
+	}
+
+	ret = nvkm_falcon_cmdq_send(pmu->lpq, &cmd.hdr, gk104_pmu_pg_cb,
+				    pmu, msecs_to_jiffies(1000));
+	if (!ret && !(flags & 0x0200))
+		ret = nvkm_falcon_pio_rd(&pmu->falcon, 0, DMEM,
+					 pmu->sw_area_base, payload, 0, size);
+	mutex_unlock(&pmu->seq_mutex);
+	return ret;
+}
+
+static int
+gk104_pmu_perfmon_init(struct nvkm_pmu *pmu)
+{
+	struct nvkm_subdev *subdev = &pmu->subdev;
+	struct nvkm_device *device = subdev->device;
+	struct gk104_pmu_perfmon_init_rpc req = {
+		.unit_id = GK104_PMU_UNIT_PERFMON,
+		.cmd_id = GK104_PMU_PERFMON_CMD_INIT,
+		.flags = 0x02,
+		.sample_period_us = 167000,
+		.to_decrease_count = 15,
+		.base_counter_id = 7,
+		.samples_in_moving_avg = 17,
+		.num_sensors = GK104_PMU_PERFMON_SENSORS,
+		.sensors = {
+			{ .counter_id = 0, .flags = 0, .sensor_flags = 0x0021 },
+			{ .counter_id = 1, .flags = 0, .sensor_flags = 0x0001 },
+			{ .counter_id = 3, .flags = 1, .sensor_flags = 0x0004 },
+			{ .counter_id = 4, .flags = 0, .sensor_flags = 0x0008 },
+			{ .counter_id = 5, .flags = 0, .sensor_flags = 0x0000 },
+			{ .counter_id = 6, .flags = 0, .sensor_flags = 0x0011 },
+		},
+	};
+	int ret;
+
+	if (!READ_ONCE(pmu->pg.elpg))
+		gk104_pmu_idle_counters_init(device);
+
+	reinit_completion(&pmu->perfmon.init_done);
+	ret = gk104_pmu_perfmon_rpc(pmu, &req, sizeof(req), 0x0280);
+	if (ret)
+		return ret;
+
+	if (!wait_for_completion_timeout(&pmu->perfmon.init_done,
+					 msecs_to_jiffies(1000)))
+		return -ETIMEDOUT;
+
+	if (!READ_ONCE(pmu->initmsg_received))
+		return -EIO;
+
+	WRITE_ONCE(pmu->perfmon.enabled, true);
+	nvkm_info(subdev, "PMU PERFMON initialized (%u sensors, %uus period)\n",
+		  GK104_PMU_PERFMON_SENSORS, req.sample_period_us);
+	return 0;
+}
+
+static void
+gk104_pmu_perfmon_fini(struct nvkm_pmu *pmu)
+{
+	u32 deinit[3] = { 0x00020111, 0, 0 };
+
+	if (!READ_ONCE(pmu->perfmon.enabled))
+		return;
+
+	WRITE_ONCE(pmu->perfmon.enabled, false);
+	if (READ_ONCE(pmu->initmsg_received))
+		gk104_pmu_perfmon_rpc(pmu, deinit, sizeof(deinit), 0x0280);
+}
+
+int
+nvkm_pmu_perfmon_query(struct nvkm_pmu *pmu, u16 samples[6], u32 *events,
+		       u8 *last_dir, u8 *last_group, u8 *last_pct)
+{
+	struct gk104_pmu_perfmon_query_rpc req = {
+		.unit_id = GK104_PMU_UNIT_PERFMON,
+		.cmd_id = GK104_PMU_PERFMON_CMD_QUERY,
+	};
+	int ret;
+
+	if (!pmu || !READ_ONCE(pmu->perfmon.enabled))
+		return -ENODEV;
+
+	ret = gk104_pmu_perfmon_rpc(pmu, &req, sizeof(req), 0x0080);
+	if (ret)
+		return ret;
+
+	if (samples)
+		memcpy(samples, req.samples, sizeof(u16) * GK104_PMU_PERFMON_SENSORS);
+	if (events)
+		*events = READ_ONCE(pmu->perfmon.events);
+	if (last_dir)
+		*last_dir = READ_ONCE(pmu->perfmon.last_dir);
+	if (last_group)
+		*last_group = READ_ONCE(pmu->perfmon.last_group);
+	if (last_pct)
+		*last_pct = READ_ONCE(pmu->perfmon.last_pct);
+	return 0;
+}
+
 static int
 gk104_pmu_pg_init(struct nvkm_pmu *pmu)
 {
@@ -1154,20 +1398,7 @@ gk104_pmu_pg_init(struct nvkm_pmu *pmu)
 			return ret;
 	}
 
-	/* Configure PMU idle counters used by ELPG/AELPG. */
-	nvkm_wr32(device, 0x10a504, 0x00000020);
-	nvkm_mask(device, 0x10a50c, 0x00000003, 0x00000002);
-	nvkm_wr32(device, 0x10a514, 0x00020070);
-	nvkm_mask(device, 0x10a51c, 0x00000003, 0x00000002);
-	nvkm_wr32(device, 0x10a534, 0x00380001);
-	nvkm_mask(device, 0x10a53c, 0x00000003, 0x00000002);
-	nvkm_wr32(device, 0x10a544, 0x00000080);
-	nvkm_mask(device, 0x10a54c, 0x00000003, 0x00000002);
-	nvkm_wr32(device, 0x10a554, 0x20000000);
-	nvkm_mask(device, 0x10a55c, 0x00000003, 0x00000002);
-	nvkm_wr32(device, 0x10a564, 0x00020000);
-	nvkm_mask(device, 0x10a56c, 0x00000003, 0x00000002);
-	nvkm_mask(device, 0x10a57c, 0x00000003, 0x00000003);
+	gk104_pmu_idle_counters_init(device);
 
 	WRITE_ONCE(pmu->pg.elpg, true);
 	nvkm_info(subdev, "PMU ELPG initialized (GR stat 0x%04x/%u, MS stat 0x%04x/%u)\n",
@@ -1190,6 +1421,7 @@ gk104_pmu_fw_fini(struct nvkm_pmu *pmu)
 {
 	struct nvkm_device *device = pmu->subdev.device;
 
+	gk104_pmu_perfmon_fini(pmu);
 	if (READ_ONCE(pmu->pg.elpg)) {
 		nvkm_pmu_pg_ms_enable(pmu, false);
 		nvkm_pmu_pg_stat_log(pmu, GK104_PMU_PG_ENGINE_GR);
@@ -1204,6 +1436,7 @@ gk104_pmu_fw_fini(struct nvkm_pmu *pmu)
 	nvkm_falcon_cmdq_fini(pmu->hpq);
 	complete_all(&pmu->pg.disallow_done[0]);
 	complete_all(&pmu->pg.disallow_done[1]);
+	complete_all(&pmu->perfmon.init_done);
 	pmu->sw_area_base = 0;
 	pmu->sw_area_size = 0;
 	WRITE_ONCE(pmu->initmsg_received, false);
@@ -1248,9 +1481,11 @@ gk104_pmu_fw_intr(struct nvkm_pmu *pmu)
 		WRITE_ONCE(pmu->pg.ms_enabled, false);
 		WRITE_ONCE(pmu->pg.gr_enabled, false);
 		WRITE_ONCE(pmu->pg.elpg, false);
+		WRITE_ONCE(pmu->perfmon.enabled, false);
 		WRITE_ONCE(pmu->initmsg_received, false);
 		complete_all(&pmu->pg.disallow_done[0]);
 		complete_all(&pmu->pg.disallow_done[1]);
+		complete_all(&pmu->perfmon.init_done);
 		nvkm_wr32(device, 0x10a004, 0x00000020);
 		intr &= ~0x00000020;
 	}
@@ -1263,9 +1498,11 @@ gk104_pmu_fw_intr(struct nvkm_pmu *pmu)
 		WRITE_ONCE(pmu->pg.ms_enabled, false);
 		WRITE_ONCE(pmu->pg.gr_enabled, false);
 		WRITE_ONCE(pmu->pg.elpg, false);
+		WRITE_ONCE(pmu->perfmon.enabled, false);
 		WRITE_ONCE(pmu->initmsg_received, false);
 		complete_all(&pmu->pg.disallow_done[0]);
 		complete_all(&pmu->pg.disallow_done[1]);
+		complete_all(&pmu->perfmon.init_done);
 		nvkm_wr32(device, 0x10a004, 0x00000010);
 		intr &= ~0x00000010;
 	}

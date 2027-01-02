@@ -402,15 +402,30 @@ nouveau_debugfs_elpg_get(struct seq_file *m, void *data)
 	ret = nvkm_pmu_pg_info(pmu, 0, &info);
 	if (ret) {
 		seq_puts(m, "elpg: inactive\n");
-		goto out;
+	} else {
+		seq_puts(m, "elpg: active\n");
+		nouveau_debugfs_elpg_show_eng(m, "GR", &info);
+		if (!nvkm_pmu_pg_info(pmu, 4, &info))
+			nouveau_debugfs_elpg_show_eng(m, "MS", &info);
 	}
 
-	seq_puts(m, "elpg: active\n");
-	nouveau_debugfs_elpg_show_eng(m, "GR", &info);
-	if (!nvkm_pmu_pg_info(pmu, 4, &info))
-		nouveau_debugfs_elpg_show_eng(m, "MS", &info);
+	{
+		u16 samples[6] = {};
+		u32 events = 0;
+		u8 last_dir = 0, last_group = 0, last_pct = 0;
 
-out:
+		if (!nvkm_pmu_perfmon_query(pmu, samples, &events,
+					    &last_dir, &last_group, &last_pct))
+			seq_printf(m, "PERFMON: s0=%u.%02u%% s1=%u.%02u%% s3=%u.%02u%% s4=%u.%02u%% s5=%u.%02u%% s6=%u.%02u%% events=%u last=%u/%u/%u%%\n",
+				   samples[0] / 100, samples[0] % 100,
+				   samples[1] / 100, samples[1] % 100,
+				   samples[2] / 100, samples[2] % 100,
+				   samples[3] / 100, samples[3] % 100,
+				   samples[4] / 100, samples[4] % 100,
+				   samples[5] / 100, samples[5] % 100,
+				   events, last_dir, last_group, last_pct);
+	}
+
 	pm_runtime_mark_last_busy(drm->dev);
 	pm_runtime_put_autosuspend(drm->dev);
 	return 0;
