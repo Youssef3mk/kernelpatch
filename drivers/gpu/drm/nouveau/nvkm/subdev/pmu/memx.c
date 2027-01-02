@@ -2,6 +2,7 @@
 #ifndef __NVKM_PMU_MEMX_H__
 #define __NVKM_PMU_MEMX_H__
 #include "priv.h"
+#include <core/option.h>
 
 #define GK104_PMU_UNIT_SEQ		0x02
 #define GK104_PMU_SEQ_BUF_MAX_WORDS	512
@@ -152,6 +153,9 @@ nvkm_memx_fini(struct nvkm_memx **pmemx, bool exec)
 				.hdr.size = sizeof(cmd),
 			};
 			bool gr_disallowed = false, ms_disallowed = false;
+			bool dmi_armed = false;
+			u32 max_words = min_t(u32, memx->size / sizeof(u32),
+					      GK104_PMU_SEQ_BUF_MAX_WORDS);
 			u32 byte_len;
 
 			memx_seq_push(memx, 0x00020016);
@@ -186,6 +190,34 @@ nvkm_memx_fini(struct nvkm_memx **pmemx, bool exec)
 				ms_disallowed = true;
 			}
 
+			/*
+			 * Match NVIDIA 390.157 MCLK-switch DMI synchronization:
+			 * when head 0 is armed (0x62522c == 0xa0000001), hold
+			 * 0x625008[1] across execution and prepend SEQ op=0x14
+			 * (0x10200, 45.478ms timeout) bracketed by 0x62503c
+			 * 3 -> 1 so the PMU waits in hardware with zero CPU
+			 * polling.
+			 */
+			dmi_armed = nvkm_boolopt(device->cfgopt, "NvMemDmi", true) &&
+				    nvkm_pmu_ms_dmi_armed(pmu) &&
+				    (memx->seq_len + 9 <= max_words);
+			if (dmi_armed) {
+				static const u32 dmi_prefix[9] = {
+					0x00030021, 0x0062503c, 0x00000003,
+					0x00030014, 0x00010200, 0x02b5f070,
+					0x00030021, 0x0062503c, 0x00000001,
+				};
+
+				memmove(&memx->seq_buf[9], memx->seq_buf,
+					memx->seq_len * sizeof(u32));
+				memcpy(memx->seq_buf, dmi_prefix,
+				       sizeof(dmi_prefix));
+				memx->seq_len += 9;
+				byte_len = memx->seq_len * sizeof(u32);
+				nvkm_mask(device, 0x625008, 0x00000002,
+					  0x00000002);
+			}
+
 			nvkm_falcon_pio_wr(&pmu->falcon, (u8 *)memx->seq_buf,
 					   0, 0, DMEM, memx->base, byte_len,
 					   0, false);
@@ -194,6 +226,13 @@ nvkm_memx_fini(struct nvkm_memx **pmemx, bool exec)
 			ret = nvkm_falcon_cmdq_send(pmu->hpq, &cmd.hdr,
 						    memx_seq_cb, pmu,
 						    msecs_to_jiffies(2000));
+
+			if (dmi_armed) {
+				if (ret)
+					nvkm_wr32(device, 0x62503c, 0x00000001);
+				nvkm_mask(device, 0x625008, 0x00000002,
+					  0x00000000);
+			}
 
 			if (ms_disallowed)
 				nvkm_pmu_pg_allow(pmu, 4);

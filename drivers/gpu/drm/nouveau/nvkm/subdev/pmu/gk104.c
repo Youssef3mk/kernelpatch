@@ -26,6 +26,9 @@
 #include "priv.h"
 #include "fuc/gf119.fuc4.h"
 
+#include <linux/bitops.h>
+#include <linux/math64.h>
+
 #include <core/firmware.h>
 #include <core/memory.h>
 #include <core/option.h>
@@ -832,31 +835,167 @@ nvkm_pmu_pg_eng_buf(struct nvkm_pmu *pmu, u8 buf_idx, bool load,
 	}
 }
 
-static void
-gk104_pmu_ms_isohub_prog(struct nvkm_device *device)
+struct gk104_pmu_ms_wm {
+	u32 r230;
+	u32 r23c;
+	u32 r240;
+	u32 r244;
+	u32 r248;
+	u32 r25c;
+	u32 r260;
+};
+
+static bool
+gk104_pmu_ms_scan_heads(struct nvkm_device *device, u32 *out_active_mask,
+			int *out_head, u32 *out_pclk_khz,
+			u32 *out_hdisp, u32 *out_vdisp, u32 *out_hz)
 {
-	int head;
+	u32 pmask, active_mask = 0;
+	u32 hdisp = 0, vdisp = 0, hz_sel = 0;
+	int head, active_head = -1;
+
+	pmask = nvkm_rd32(device, 0x612004) & 0x0000000f;
+	for (head = 0; head < 4; head++) {
+		u32 hoff = head * 0x300;
+		u32 hz, hvtotal, hvblanke, hvblanks;
+		u32 htotal, vtotal, hblanke, vblanke, hblanks, vblanks;
+
+		if (!(pmask & BIT(head)))
+			continue;
+
+		hz = nvkm_rd32(device, 0x640450 + hoff);
+		hvtotal = nvkm_rd32(device, 0x640414 + hoff);
+		hvblanke = nvkm_rd32(device, 0x64041c + hoff);
+		hvblanks = nvkm_rd32(device, 0x640420 + hoff);
+
+		htotal = hvtotal & 0xffff;
+		vtotal = (hvtotal >> 16) & 0xffff;
+		hblanke = hvblanke & 0xffff;
+		vblanke = (hvblanke >> 16) & 0xffff;
+		hblanks = hvblanks & 0xffff;
+		vblanks = (hvblanks >> 16) & 0xffff;
+
+		if (!hz || !htotal || !vtotal ||
+		    hblanks <= hblanke || vblanks <= vblanke)
+			continue;
+
+		active_mask |= BIT(head);
+		if (active_head < 0) {
+			active_head = head;
+			hdisp = hblanks - hblanke;
+			vdisp = vblanks - vblanke;
+			hz_sel = hz;
+		}
+	}
+
+	if (out_active_mask)
+		*out_active_mask = active_mask;
+	if (out_head)
+		*out_head = active_head;
+	if (out_pclk_khz)
+		*out_pclk_khz = hz_sel / 1000U;
+	if (out_hdisp)
+		*out_hdisp = hdisp;
+	if (out_vdisp)
+		*out_vdisp = vdisp;
+	if (out_hz)
+		*out_hz = hz_sel;
+
+	/* Headless / DPMS off needs no per-head scanout watermarks. */
+	if (active_mask == 0)
+		return true;
 
 	/*
-	 * Program ISOHUB mempool and DMI/ASR watermarks captured from NVIDIA
-	 * 390.157 for the GK104 Quadro K3100M (1920x1080 eDP on head 0) so
-	 * MSCG entry/exit keeps scanout fed without underflow flicker.
+	 * Single active head on any head (0..3) scales dynamically via the
+	 * verified 390.157 ISOHUB/IMP formulas.  Multi-head mempool
+	 * partitioning is not yet wired, so skip MS ELPG safely if >1 head.
 	 */
-	nvkm_wr32(device, 0x62c03c, 0x000002f4);
-	nvkm_wr32(device, 0x625260, 0x000002e2);
-	nvkm_wr32(device, 0x62525c, 0x400000d7);
-	nvkm_wr32(device, 0x625230, 0x00008135);
-	nvkm_wr32(device, 0x62522c, 0xa0000001);
-	for (head = 1; head < 4; head++)
-		nvkm_wr32(device, 0x62522c + head * 0x800, 0x00000000);
+	return hweight32(active_mask) == 1 && hz_sel >= 1000U;
+}
+
+static void
+gk104_pmu_ms_calc_wm(struct nvkm_device *device, int head, u32 pclk_khz,
+		     struct gk104_pmu_ms_wm *wm)
+{
+	u32 off = head * 0x800;
+	u32 blocks, min_blocks = 221U; /* _nv010345rm: 0xdd */
+	u64 base_px;
+
+	/*
+	 * Exact NVIDIA 390.157 GK104 ISOHUB/IMP math (verified bit-for-bit
+	 * against K3100M mmiotrace_new2.log @ 1920x1080, 152840 kHz, 756 blks):
+	 *   0x625260 = (blocks * 1000) >> 10              (_nv023567rm)
+	 *   0x62525c = 0x40000000 | ((221 * 1000) >> 10)  (_nv023567rm/_nv010345rm)
+	 *   0x62523c = 0x20000000 | ceil(27.8us * pclk)   (_nv023467rm/_nv023589rm)
+	 *   0x625240 = base_px + ceil(125us * pclk)       (_nv023369rm/_nv023589rm)
+	 *   0x625244 = r240    + ceil(200us * pclk)       (_nv023369rm/_nv023589rm)
+	 *   0x625230 = base_px + ceil(188.615us * pclk)   (_nv023367rm/_nv023416rm)
+	 *   0x625248 = ceil(37.5us * pclk)                (_nv023360rm/_nv023565rm)
+	 */
+	blocks = nvkm_rd32(device, 0x62c03c + off) & 0x00000fff;
+	if (!blocks)
+		blocks = 0x000002f4;
+	else if (blocks < min_blocks)
+		blocks = min_blocks + 10U;
+
+	wm->r260 = (blocks * 1000U) >> 10;
+	wm->r25c = 0x40000000 | ((min_blocks * 1000U) >> 10);
+
+	base_px = DIV_ROUND_UP_ULL(27800ULL * pclk_khz, 1000000ULL);
+	wm->r23c = 0x20000000 | (u32)(base_px & 0x1fffffff);
+	wm->r240 = (u32)((base_px +
+			  DIV_ROUND_UP_ULL(125ULL * pclk_khz, 1000ULL)) &
+			 0x1fffffff);
+	wm->r244 = (u32)((wm->r240 +
+			  DIV_ROUND_UP_ULL(200ULL * pclk_khz, 1000ULL)) &
+			 0x1fffffff);
+	wm->r230 = (u32)((base_px +
+			  DIV_ROUND_UP_ULL(188615ULL * pclk_khz, 1000000ULL)) &
+			 0x1fffffff);
+	wm->r248 = (u32)(DIV_ROUND_UP_ULL(37500ULL * pclk_khz, 1000000ULL) &
+			 0x1fffffff);
+}
+
+static void
+gk104_pmu_ms_isohub_prog(struct nvkm_device *device, u32 active_mask,
+			 int active_head, u32 pclk_khz)
+{
+	struct gk104_pmu_ms_wm wm;
+	u32 off;
+	int head;
+
+	if (active_mask == 0 || active_head < 0) {
+		for (head = 0; head < 4; head++) {
+			off = head * 0x800;
+			nvkm_wr32(device, 0x62522c + off, 0x00000000);
+			nvkm_wr32(device, 0x625248 + off, 0x00000000);
+		}
+		nvkm_mask(device, 0x625008, 0x00000002, 0x00000002);
+		nvkm_mask(device, 0x625008, 0x00000002, 0x00000000);
+		return;
+	}
+
+	gk104_pmu_ms_calc_wm(device, active_head, pclk_khz, &wm);
+	off = active_head * 0x800;
+
+	if (!(nvkm_rd32(device, 0x62c03c + off) & 0x00000fff))
+		nvkm_wr32(device, 0x62c03c + off, 0x000002f4);
+
+	nvkm_wr32(device, 0x625260 + off, wm.r260);
+	nvkm_wr32(device, 0x62525c + off, wm.r25c);
+	nvkm_wr32(device, 0x625230 + off, wm.r230);
+	for (head = 0; head < 4; head++)
+		nvkm_wr32(device, 0x62522c + head * 0x800,
+			  head == active_head ? 0xa0000001 : 0x00000000);
 
 	/* Latch DMI/ASR settings (0x625008 bit 1 pulse). */
 	nvkm_mask(device, 0x625008, 0x00000002, 0x00000002);
 	nvkm_mask(device, 0x625008, 0x00000002, 0x00000000);
 
-	nvkm_wr32(device, 0x625248, 0x20001664);
-	for (head = 1; head < 4; head++)
-		nvkm_wr32(device, 0x625248 + head * 0x800, 0x00000000);
+	for (head = 0; head < 4; head++)
+		nvkm_wr32(device, 0x625248 + head * 0x800,
+			  head == active_head ? (0x20000000 | wm.r248) :
+						0x00000000);
 }
 
 static void
@@ -871,37 +1010,119 @@ gk104_pmu_ms_pxbar_set(struct nvkm_device *device, bool enable)
 
 	for (i = 0; i < ARRAY_SIZE(regs); i++)
 		nvkm_mask(device, regs[i], 0x00000001, val);
+
+	if (!enable) {
+		/* Clear extra registers 390.157 clears on MCLK switch. */
+		nvkm_wr32(device, 0x13b0d4, 0x00000000);
+		nvkm_wr32(device, 0x13b054, 0x00000000);
+		nvkm_wr32(device, 0x13e054, 0x00000000);
+		nvkm_wr32(device, 0x13e014, 0x00000000);
+	}
 }
 
-static void
+static bool
 gk104_pmu_ms_gate(struct nvkm_device *device, bool enable, bool full)
 {
 	int head;
 
 	if (enable) {
-		gk104_pmu_ms_pxbar_set(device, true);
-		nvkm_wr32(device, 0x62523c, 0x20001099);
-		nvkm_wr32(device, 0x625240, 0x00005b3a);
-		nvkm_wr32(device, 0x625244, 0x0000d2a2);
-		for (head = 1; head < 4; head++) {
-			u32 off = head * 0x800;
+		u32 active_mask = 0, pclk_khz = 0;
+		int active_head = -1;
 
+		if (!gk104_pmu_ms_scan_heads(device, &active_mask, &active_head,
+					     &pclk_khz, NULL, NULL, NULL))
+			return false;
+
+		gk104_pmu_ms_pxbar_set(device, true);
+		if (active_mask && active_head >= 0) {
+			struct gk104_pmu_ms_wm wm;
+			u32 off = active_head * 0x800;
+
+			gk104_pmu_ms_calc_wm(device, active_head, pclk_khz,
+					     &wm);
+			if (nvkm_rd32(device, 0x62522c + off) != 0xa0000001 ||
+			    nvkm_rd32(device, 0x625230 + off) != wm.r230)
+				gk104_pmu_ms_isohub_prog(device, active_mask,
+							 active_head, pclk_khz);
+
+			for (head = 0; head < 4; head++) {
+				u32 hoff = head * 0x800;
+
+				if (head == active_head) {
+					nvkm_wr32(device, 0x62523c + hoff,
+						  wm.r23c);
+					nvkm_wr32(device, 0x625240 + hoff,
+						  wm.r240);
+					nvkm_wr32(device, 0x625244 + hoff,
+						  wm.r244);
+				} else {
+					nvkm_wr32(device, 0x62523c + hoff, 0);
+					nvkm_wr32(device, 0x625240 + hoff, 0);
+					nvkm_wr32(device, 0x625244 + hoff, 0);
+				}
+			}
+			nvkm_mask(device, 0x625248 + off,
+				  0x20000000, 0x20000000);
+		} else {
+			for (head = 0; head < 4; head++) {
+				u32 off = head * 0x800;
+
+				nvkm_wr32(device, 0x62523c + off, 0x00000000);
+				nvkm_wr32(device, 0x625240 + off, 0x00000000);
+				nvkm_wr32(device, 0x625244 + off, 0x00000000);
+				nvkm_mask(device, 0x625248 + off,
+					  0x20000000, 0x00000000);
+			}
+		}
+		nvkm_mask(device, 0x625008, 0x00000100, 0x00000100);
+		return true;
+	}
+
+	nvkm_mask(device, 0x625008, 0x00000100, 0x00000000);
+	for (head = 0; head < 4; head++) {
+		u32 off = head * 0x800;
+
+		nvkm_mask(device, 0x625248 + off, 0x20000000, 0x00000000);
+		if (full) {
 			nvkm_wr32(device, 0x62523c + off, 0x00000000);
 			nvkm_wr32(device, 0x625240 + off, 0x00000000);
 			nvkm_wr32(device, 0x625244 + off, 0x00000000);
 		}
-		nvkm_mask(device, 0x625248, 0x20000000, 0x20000000);
-		nvkm_mask(device, 0x625008, 0x00000100, 0x00000100);
-	} else {
-		nvkm_mask(device, 0x625008, 0x00000100, 0x00000000);
-		nvkm_mask(device, 0x625248, 0x20000000, 0x00000000);
-		if (full) {
-			nvkm_wr32(device, 0x62523c, 0x00000000);
-			nvkm_wr32(device, 0x625240, 0x00000000);
-			nvkm_wr32(device, 0x625244, 0x00000000);
-		}
-		gk104_pmu_ms_pxbar_set(device, false);
 	}
+	gk104_pmu_ms_pxbar_set(device, false);
+	return true;
+}
+
+bool
+nvkm_pmu_ms_dmi_armed(struct nvkm_pmu *pmu)
+{
+	struct nvkm_device *device;
+	struct gk104_pmu_ms_wm wm;
+	u32 active_mask = 0, pclk_khz = 0;
+	int active_head = -1;
+
+	if (!pmu || !pmu->initmsg_received)
+		return false;
+
+	device = pmu->subdev.device;
+	if (device->chipset < 0xe0)
+		return false;
+
+	if (!gk104_pmu_ms_scan_heads(device, &active_mask, &active_head,
+				     &pclk_khz, NULL, NULL, NULL))
+		return false;
+
+	if (active_mask != BIT(0) || active_head != 0)
+		return false;
+
+	/*
+	 * PMU firmware SEQ op=0x14 (0x10200) polls Falcon I[0x7e8] bit 3;
+	 * only use it when head 0 is the sole active head and its DMI
+	 * registers match the live mode timing.
+	 */
+	gk104_pmu_ms_calc_wm(device, 0, pclk_khz, &wm);
+	return nvkm_rd32(device, 0x62522c) == 0xa0000001 &&
+	       nvkm_rd32(device, 0x625230) == wm.r230;
 }
 
 int
@@ -925,8 +1146,11 @@ nvkm_pmu_pg_enable(struct nvkm_pmu *pmu, u8 engine_id, bool enable)
 
 	if (enable && !*enabled) {
 		if (!*disallow) {
-			if (engine_id == GK104_PMU_PG_ENGINE_MS)
-				gk104_pmu_ms_gate(device, true, false);
+			if (engine_id == GK104_PMU_PG_ENGINE_MS &&
+			    !gk104_pmu_ms_gate(device, true, false)) {
+				mutex_unlock(&pmu->pg_mutex);
+				return -EOPNOTSUPP;
+			}
 			ret = nvkm_pmu_pg_cmd(pmu, engine_id,
 					      GK104_PMU_PG_MSG_ALLOW);
 			if (ret && engine_id == GK104_PMU_PG_ENGINE_MS)
@@ -1005,8 +1229,11 @@ nvkm_pmu_pg_allow(struct nvkm_pmu *pmu, u8 engine_id)
 	}
 
 	if (--(*disallow) == 0 && *enabled) {
-		if (engine_id == GK104_PMU_PG_ENGINE_MS)
-			gk104_pmu_ms_gate(device, true, false);
+		if (engine_id == GK104_PMU_PG_ENGINE_MS &&
+		    !gk104_pmu_ms_gate(device, true, false)) {
+			mutex_unlock(&pmu->pg_mutex);
+			return -EOPNOTSUPP;
+		}
 		ret = nvkm_pmu_pg_cmd(pmu, engine_id, GK104_PMU_PG_MSG_ALLOW);
 		if (ret && engine_id == GK104_PMU_PG_ENGINE_MS)
 			gk104_pmu_ms_gate(device, false, false);
@@ -1067,6 +1294,9 @@ nvkm_pmu_pg_ms_enable(struct nvkm_pmu *pmu, bool enable)
 	device = pmu->subdev.device;
 	mutex_lock(&pmu->pg_mutex);
 	if (enable) {
+		u32 active_mask = 0, pclk_khz = 0, hdisp = 0, vdisp = 0, hz = 0;
+		int active_head = -1;
+
 		if (!nvkm_pmu_elpg_enabled(pmu)) {
 			ret = -ENODEV;
 			goto out;
@@ -1074,9 +1304,22 @@ nvkm_pmu_pg_ms_enable(struct nvkm_pmu *pmu, bool enable)
 		if (pmu->pg.ms_enabled)
 			goto out;
 
-		gk104_pmu_ms_isohub_prog(device);
-		if (!pmu->pg.ms_disallow)
-			gk104_pmu_ms_gate(device, true, false);
+		if (!gk104_pmu_ms_scan_heads(device, &active_mask, &active_head,
+					     &pclk_khz, &hdisp, &vdisp, &hz)) {
+			nvkm_info(&pmu->subdev,
+				  "MS ELPG skipped: unsupported display mode (mask=0x%x %ux%u %uHz)\n",
+				  active_mask, hdisp, vdisp, hz);
+			ret = -EOPNOTSUPP;
+			goto out;
+		}
+
+		gk104_pmu_ms_isohub_prog(device, active_mask, active_head,
+					 pclk_khz);
+		if (!pmu->pg.ms_disallow &&
+		    !gk104_pmu_ms_gate(device, true, false)) {
+			ret = -EOPNOTSUPP;
+			goto out;
+		}
 
 		ret = gk104_pmu_pg_aelpg(pmu, 8, GK104_PMU_PG_ENGINE_MS,
 					 0x112f, 0);
@@ -1557,11 +1800,11 @@ gk104_pmu_pg_init(struct nvkm_pmu *pmu)
 		  pmu->pg.gr_stat_off, pmu->pg.gr_stat_size,
 		  pmu->pg.ms_stat_off, pmu->pg.ms_stat_size);
 
-	if (ms_elpg) {
+	if (ms_elpg && !READ_ONCE(pmu->pg.ms_user_disabled)) {
 		ret = nvkm_pmu_pg_ms_enable(pmu, true);
-		if (ret)
+		if (ret && ret != -EOPNOTSUPP)
 			nvkm_warn(subdev, "PMU MS ELPG enable failed (%d)\n", ret);
-		else
+		else if (!ret)
 			nvkm_info(subdev, "PMU MS ELPG enabled (stat 0x%04x/%u)\n",
 				  pmu->pg.ms_stat_off, pmu->pg.ms_stat_size);
 	}

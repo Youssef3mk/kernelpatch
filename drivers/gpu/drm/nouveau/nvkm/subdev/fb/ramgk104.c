@@ -39,6 +39,7 @@
 #include <subdev/clk.h>
 #include <subdev/clk/pll.h>
 #include <subdev/gpio.h>
+#include <subdev/pmu.h>
 
 struct gk104_ramfuc {
 	struct ramfuc base;
@@ -1346,7 +1347,9 @@ gk104_ram_prog(struct nvkm_ram *base)
 	}
 
 	gk104_ram_prog_0(ram, 1000);
-	gk104_ram_wait_vblank(ram);
+	if (!nvkm_boolopt(device->cfgopt, "NvMemDmi", true) ||
+	    !nvkm_pmu_ms_dmi_armed(device->pmu))
+		gk104_ram_wait_vblank(ram);
 	ram_exec(fuc, true);
 	gk104_ram_prog_0(ram, next->freq);
 

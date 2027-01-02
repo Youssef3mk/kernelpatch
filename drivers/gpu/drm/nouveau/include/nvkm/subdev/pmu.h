@@ -99,6 +99,7 @@ struct nvkm_pmu_pg_info {
 int nvkm_pmu_pg_enable(struct nvkm_pmu *, u8 engine_id, bool enable);
 int nvkm_pmu_pg_ms_enable(struct nvkm_pmu *, bool enable);
 int nvkm_pmu_pg_ms_pstate(struct nvkm_pmu *, u32 mem_khz);
+bool nvkm_pmu_ms_dmi_armed(struct nvkm_pmu *);
 int nvkm_pmu_pg_disallow(struct nvkm_pmu *, u8 engine_id);
 int nvkm_pmu_pg_allow(struct nvkm_pmu *, u8 engine_id);
 void nvkm_pmu_pg_stat_log(struct nvkm_pmu *, u8 engine_id);
