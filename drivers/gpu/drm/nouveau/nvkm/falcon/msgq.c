@@ -55,13 +55,25 @@ nvkm_falcon_msgq_pop(struct nvkm_falcon_msgq *msgq, void *data, u32 size)
 	u32 head, tail, available;
 
 	head = nvkm_falcon_rd32(falcon, msgq->head_reg);
-	/* has the buffer looped? */
-	if (head < msgq->position)
-		msgq->position = msgq->offset;
-
 	tail = msgq->position;
 
-	available = head - tail;
+	/*
+	 * If the falcon has wrapped around the ring buffer, drain any unread
+	 * messages up to the end of the buffer (ending at the REWIND sentinel)
+	 * instead of jumping straight to offset and skipping them.
+	 */
+	if (head < tail) {
+		if (msgq->size && tail < msgq->offset + msgq->size) {
+			available = msgq->offset + msgq->size - tail;
+		} else {
+			msgq->position = msgq->offset;
+			tail = msgq->position;
+			available = head - tail;
+		}
+	} else {
+		available = head - tail;
+	}
+
 	if (size > available) {
 		FLCNQ_ERR(msgq, "requested %d bytes, but only %d available",
 			  size, available);
@@ -86,6 +98,15 @@ nvkm_falcon_msgq_read(struct nvkm_falcon_msgq *msgq, struct nvfw_falcon_msg *hdr
 	ret = nvkm_falcon_msgq_pop(msgq, hdr, HDR_SIZE);
 	if (ret) {
 		FLCNQ_ERR(msgq, "failed to read message header");
+		goto close;
+	}
+
+	if (hdr->unit_id == NV_FALCON_CMD_UNIT_ID_REWIND) {
+		FLCNQ_DBG(msgq, "rewind at 0x%08x -> 0x%08x",
+			  msgq->position - ALIGN(HDR_SIZE, QUEUE_ALIGNMENT),
+			  msgq->offset);
+		msgq->position = msgq->offset;
+		ret = 1;
 		goto close;
 	}
 
@@ -221,6 +242,7 @@ nvkm_falcon_msgq_init(struct nvkm_falcon_msgq *msgq,
 	msgq->head_reg = func->msgq.head + index * func->msgq.stride;
 	msgq->tail_reg = func->msgq.tail + index * func->msgq.stride;
 	msgq->offset = offset;
+	msgq->size = size;
 
 	FLCNQ_DBG(msgq, "initialised @ index %d offset 0x%08x size 0x%08x",
 		  index, msgq->offset, size);

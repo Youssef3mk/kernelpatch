@@ -1145,8 +1145,8 @@ gk104_pmu_idle_counters_init(struct nvkm_device *device)
 
 struct gk104_pmu_dmem_rpc_cmd {
 	struct nvfw_falcon_cmd hdr;
-	u16 dmem_size;
 	u16 dmem_flags;
+	u16 dmem_size;
 	u32 dmem_off;
 };
 
@@ -1227,8 +1227,8 @@ gk104_pmu_perfmon_rpc(struct nvkm_pmu *pmu, void *payload, u16 size, u16 flags)
 	struct gk104_pmu_dmem_rpc_cmd cmd = {
 		.hdr.unit_id = GK104_PMU_UNIT_PERFMON,
 		.hdr.size = sizeof(cmd),
-		.dmem_size = size,
 		.dmem_flags = flags,
+		.dmem_size = size,
 		.dmem_off = pmu->sw_area_base,
 	};
 	int ret;
@@ -1467,9 +1467,9 @@ gk104_pmu_fw_intr(struct nvkm_pmu *pmu)
 	u32 intr = nvkm_rd32(device, 0x10a008) & mask & disp & ~(disp >> 16);
 
 	if (intr & 0x00000040) {
+		nvkm_wr32(device, 0x10a004, 0x00000040);
 		if (READ_ONCE(pmu->initmsg_received))
 			schedule_work(&pmu->recv.work);
-		nvkm_wr32(device, 0x10a004, 0x00000040);
 		intr &= ~0x00000040;
 	}
 

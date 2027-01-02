@@ -78,6 +78,7 @@ struct nvkm_falcon_msgq {
 	u32 head_reg;
 	u32 tail_reg;
 	u32 offset;
+	u32 size;
 
 	u32 position;
 
