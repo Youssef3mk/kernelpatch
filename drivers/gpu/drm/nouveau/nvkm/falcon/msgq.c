@@ -103,7 +103,7 @@ nvkm_falcon_msgq_read(struct nvkm_falcon_msgq *msgq, struct nvfw_falcon_msg *hdr
 
 	if (hdr->unit_id == NV_FALCON_CMD_UNIT_ID_REWIND) {
 		FLCNQ_DBG(msgq, "rewind at 0x%08x -> 0x%08x",
-			  msgq->position - ALIGN(HDR_SIZE, QUEUE_ALIGNMENT),
+			  (u32)(msgq->position - ALIGN(HDR_SIZE, QUEUE_ALIGNMENT)),
 			  msgq->offset);
 		msgq->position = msgq->offset;
 		ret = 1;
