@@ -34,6 +34,7 @@ struct nvkm_pmu {
 		bool elpg;
 		bool gr_enabled;
 		bool ms_enabled;
+		bool ms_user_disabled;
 		bool gr_dbg_hold;
 		u32 gr_disallow;
 		u32 ms_disallow;
@@ -97,6 +98,7 @@ struct nvkm_pmu_pg_info {
 
 int nvkm_pmu_pg_enable(struct nvkm_pmu *, u8 engine_id, bool enable);
 int nvkm_pmu_pg_ms_enable(struct nvkm_pmu *, bool enable);
+int nvkm_pmu_pg_ms_pstate(struct nvkm_pmu *, u32 mem_khz);
 int nvkm_pmu_pg_disallow(struct nvkm_pmu *, u8 engine_id);
 int nvkm_pmu_pg_allow(struct nvkm_pmu *, u8 engine_id);
 void nvkm_pmu_pg_stat_log(struct nvkm_pmu *, u8 engine_id);

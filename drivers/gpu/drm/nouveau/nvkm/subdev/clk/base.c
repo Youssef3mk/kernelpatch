@@ -29,6 +29,7 @@
 #include <subdev/bios/perf.h>
 #include <subdev/bios/vpstate.h>
 #include <subdev/fb.h>
+#include <subdev/pmu.h>
 #include <subdev/therm.h>
 #include <subdev/volt.h>
 
@@ -231,6 +232,8 @@ nvkm_cstate_prog(struct nvkm_clk *clk, struct nvkm_pstate *pstate,
 	struct nvkm_device *device = subdev->device;
 	struct nvkm_therm *therm = device->therm;
 	struct nvkm_volt *volt = device->volt;
+	struct nvkm_pmu *pmu = device->pmu;
+	bool ms_disallowed = false;
 	int ret;
 
 	if (!cstate)
@@ -253,6 +256,11 @@ nvkm_cstate_prog(struct nvkm_clk *clk, struct nvkm_pstate *pstate,
 		}
 	}
 
+	if (pmu && nvkm_pmu_elpg_enabled(pmu)) {
+		if (!nvkm_pmu_pg_disallow(pmu, 4))
+			ms_disallowed = true;
+	}
+
 	ret = clk->func->calc(clk, cstate);
 	if (ret == 0) {
 		ret = clk->func->prog(clk);
@@ -262,6 +270,9 @@ nvkm_cstate_prog(struct nvkm_clk *clk, struct nvkm_pstate *pstate,
 			clk->cstate_temp = clk->temp;
 		}
 	}
+
+	if (ms_disallowed)
+		nvkm_pmu_pg_allow(pmu, 4);
 
 	if (volt) {
 		int err = nvkm_volt_set_id(volt, cstate->voltage,
@@ -351,37 +362,63 @@ static int
 nvkm_pstate_prog(struct nvkm_clk *clk, int pstatei)
 {
 	struct nvkm_subdev *subdev = &clk->subdev;
-	struct nvkm_fb *fb = subdev->device->fb;
-	struct nvkm_pci *pci = subdev->device->pci;
+	struct nvkm_device *device = subdev->device;
+	struct nvkm_fb *fb = device->fb;
+	struct nvkm_pci *pci = device->pci;
+	struct nvkm_pmu *pmu = device->pmu;
 	struct nvkm_pstate *pstate;
 	struct nvkm_cstate *cstate;
-	int ret;
+	bool gr_disallowed = false, ms_disallowed = false;
+	u32 mem_khz;
+	int ret = 0, ram_ret = 0;
 
 	pstate = nvkm_pstate_get(clk, pstatei);
 	if (!pstate)
 		return -EINVAL;
 
+	if (pmu && nvkm_pmu_elpg_enabled(pmu)) {
+		ret = nvkm_pmu_pg_disallow(pmu, 0);
+		if (ret)
+			return ret;
+		gr_disallowed = true;
+
+		ret = nvkm_pmu_pg_disallow(pmu, 4);
+		if (ret)
+			goto out_allow;
+		ms_disallowed = true;
+	}
+
 	nvkm_debug(subdev, "setting performance state %d\n", pstatei);
 	clk->pstate = pstatei;
+	mem_khz = pstate->base.domain[nv_clk_src_mem];
 
 	nvkm_pcie_set_link(pci, pstate->pcie_speed, pstate->pcie_width);
 
 	if (fb && fb->ram && fb->ram->func->calc) {
 		struct nvkm_ram *ram = fb->ram;
-		int khz = pstate->base.domain[nv_clk_src_mem];
+		int khz = mem_khz;
 		do {
-			ret = ram->func->calc(ram, khz);
-			if (ret == 0)
-				ret = ram->func->prog(ram);
-		} while (ret > 0);
+			ram_ret = ram->func->calc(ram, khz);
+			if (ram_ret == 0)
+				ram_ret = ram->func->prog(ram);
+		} while (ram_ret > 0);
 		ram->func->tidy(ram);
 	}
 
 	cstate = nvkm_cstate_select(clk, pstate, NVKM_CLK_CSTATE_HIGHEST,
 				    false, &ret);
-	if (!cstate)
-		return ret;
-	return nvkm_cstate_prog(clk, pstate, cstate);
+	if (cstate)
+		ret = nvkm_cstate_prog(clk, pstate, cstate);
+
+	if (ms_disallowed)
+		nvkm_pmu_pg_ms_pstate(pmu, ram_ret ? 0 : mem_khz);
+
+out_allow:
+	if (ms_disallowed)
+		nvkm_pmu_pg_allow(pmu, 4);
+	if (gr_disallowed)
+		nvkm_pmu_pg_allow(pmu, 0);
+	return ret;
 }
 
 static void

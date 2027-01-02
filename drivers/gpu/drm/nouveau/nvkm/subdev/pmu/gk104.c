@@ -973,7 +973,7 @@ nvkm_pmu_pg_disallow(struct nvkm_pmu *pmu, u8 engine_id)
 			return ret;
 		}
 		if (engine_id == GK104_PMU_PG_ENGINE_MS)
-			gk104_pmu_ms_gate(device, false, false);
+			gk104_pmu_ms_gate(device, false, true);
 	}
 	(*disallow)++;
 	mutex_unlock(&pmu->pg_mutex);
@@ -1075,12 +1075,14 @@ nvkm_pmu_pg_ms_enable(struct nvkm_pmu *pmu, bool enable)
 			goto out;
 
 		gk104_pmu_ms_isohub_prog(device);
-		gk104_pmu_ms_gate(device, true, false);
+		if (!pmu->pg.ms_disallow)
+			gk104_pmu_ms_gate(device, true, false);
 
 		ret = gk104_pmu_pg_aelpg(pmu, 8, GK104_PMU_PG_ENGINE_MS,
 					 0x112f, 0);
 		if (ret) {
-			gk104_pmu_ms_gate(device, false, true);
+			if (!pmu->pg.ms_disallow)
+				gk104_pmu_ms_gate(device, false, true);
 			goto out;
 		}
 
@@ -1097,8 +1099,6 @@ nvkm_pmu_pg_ms_enable(struct nvkm_pmu *pmu, bool enable)
 						   0, 0);
 				goto out;
 			}
-		} else {
-			gk104_pmu_ms_gate(device, false, false);
 		}
 		pmu->pg.ms_enabled = true;
 	} else {
@@ -1124,6 +1124,31 @@ nvkm_pmu_pg_ms_enable(struct nvkm_pmu *pmu, bool enable)
 out:
 	mutex_unlock(&pmu->pg_mutex);
 	return ret;
+}
+
+int
+nvkm_pmu_pg_ms_pstate(struct nvkm_pmu *pmu, u32 mem_khz)
+{
+	bool want;
+
+	if (!pmu || !nvkm_pmu_elpg_enabled(pmu))
+		return 0;
+
+	if (!nvkm_boolopt(pmu->subdev.device->cfgopt, "NvPmElpgMs", false))
+		return 0;
+
+	if (READ_ONCE(pmu->pg.ms_user_disabled))
+		return 0;
+
+	/*
+	 * The GK104 ISOHUB MSCG watermarks (0x62523c/240/244) captured from
+	 * NVIDIA 390.157 are for the low-MCLK idle state (P-state 0x07,
+	 * 324 MHz; VBIOS memory frequency band 163-419 MHz).  Disable MS ELPG
+	 * on higher MCLK P-states (0x0a/0x0f), matching 390.157 traces, and
+	 * re-enable it automatically when returning to low MCLK.
+	 */
+	want = (mem_khz > 0 && mem_khz <= 420000);
+	return nvkm_pmu_pg_ms_enable(pmu, want);
 }
 
 int
@@ -1185,8 +1210,10 @@ nvkm_pmu_pg_dbg_set(struct nvkm_pmu *pmu, u8 engine_id, bool enable)
 	if (!pmu)
 		return -ENODEV;
 
-	if (engine_id == GK104_PMU_PG_ENGINE_MS)
+	if (engine_id == GK104_PMU_PG_ENGINE_MS) {
+		WRITE_ONCE(pmu->pg.ms_user_disabled, !enable);
 		return nvkm_pmu_pg_ms_enable(pmu, enable);
+	}
 
 	if (engine_id != GK104_PMU_PG_ENGINE_GR)
 		return -EINVAL;
