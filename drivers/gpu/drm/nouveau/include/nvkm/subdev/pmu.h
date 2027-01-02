@@ -41,6 +41,7 @@ struct nvkm_pmu {
 		u16 ms_stat_off;
 		u8 gr_stat_size;
 		u8 ms_stat_size;
+		struct completion disallow_done[2];
 	} pg;
 
 	struct {

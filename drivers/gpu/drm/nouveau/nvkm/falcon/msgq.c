@@ -119,7 +119,14 @@ nvkm_falcon_msgq_exec(struct nvkm_falcon_msgq *msgq, struct nvfw_falcon_msg *hdr
 {
 	struct nvkm_falcon_qmgr_seq *seq;
 
+	if (hdr->unit_id == NV_FALCON_CMD_UNIT_ID_REWIND) {
+		FLCNQ_DBG(msgq, "ignoring rewind sentinel");
+		return 0;
+	}
+
 	if (hdr->ctrl_flags & MSG_FLAGS_EVENT) {
+		if (msgq->event)
+			msgq->event(msgq->event_priv, hdr);
 		FLCNQ_DBG(msgq, "event unit=%02x size=%02x",
 			  hdr->unit_id, hdr->size);
 		return 0;
@@ -190,6 +197,19 @@ nvkm_falcon_msgq_recv_initmsg(struct nvkm_falcon_msgq *msgq,
 	}
 	nvkm_falcon_msgq_close(msgq, ret == 0);
 	return ret;
+}
+
+void
+nvkm_falcon_msgq_set_event(struct nvkm_falcon_msgq *msgq,
+			   nvkm_falcon_qmgr_callback event, void *priv)
+{
+	if (!msgq)
+		return;
+
+	spin_lock(&msgq->lock);
+	msgq->event = event;
+	msgq->event_priv = priv;
+	spin_unlock(&msgq->lock);
 }
 
 void

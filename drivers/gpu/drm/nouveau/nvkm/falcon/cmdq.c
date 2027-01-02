@@ -58,10 +58,11 @@ nvkm_falcon_cmdq_push(struct nvkm_falcon_cmdq *cmdq, void *data, u32 size)
 static void
 nvkm_falcon_cmdq_rewind(struct nvkm_falcon_cmdq *cmdq)
 {
-	struct nvfw_falcon_cmd cmd;
+	struct nvfw_falcon_cmd cmd = {
+		.unit_id = NV_FALCON_CMD_UNIT_ID_REWIND,
+		.size = sizeof(cmd),
+	};
 
-	cmd.unit_id = NV_FALCON_CMD_UNIT_ID_REWIND;
-	cmd.size = sizeof(cmd);
 	nvkm_falcon_cmdq_push(cmdq, &cmd, cmd.size);
 
 	cmdq->position = cmdq->offset;

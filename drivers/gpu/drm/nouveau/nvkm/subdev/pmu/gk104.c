@@ -241,6 +241,8 @@ gk104_pmu_fw_fallback(struct nvkm_pmu *pmu, const char *reason, int err)
 	return gt215_pmu_init(pmu);
 }
 
+static int gk104_pmu_pg_event(void *priv, struct nvfw_falcon_msg *hdr);
+
 static int
 gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 {
@@ -258,7 +260,18 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	int ret;
 
 	pmu->initmsg_received = false;
-	memset(&pmu->pg, 0, sizeof(pmu->pg));
+	pmu->pg.elpg = false;
+	pmu->pg.gr_enabled = false;
+	pmu->pg.ms_enabled = false;
+	pmu->pg.gr_dbg_hold = false;
+	pmu->pg.gr_disallow = 0;
+	pmu->pg.ms_disallow = 0;
+	pmu->pg.gr_stat_off = 0;
+	pmu->pg.ms_stat_off = 0;
+	pmu->pg.gr_stat_size = 0;
+	pmu->pg.ms_stat_size = 0;
+	reinit_completion(&pmu->pg.disallow_done[0]);
+	reinit_completion(&pmu->pg.disallow_done[1]);
 
 	if (elpg) {
 		ret = gk104_pmu_vmm_init(pmu);
@@ -446,11 +459,12 @@ gk104_pmu_fw_init(struct nvkm_pmu *pmu)
 	nvkm_falcon_cmdq_init(pmu->hpq, 0, hpq_off, init.queue_size[0]);
 	nvkm_falcon_cmdq_init(pmu->lpq, 1, lpq_off, init.queue_size[1]);
 	nvkm_falcon_msgq_init(pmu->msgq, 0, msgq_off, init.queue_size[4]);
+	nvkm_falcon_msgq_set_event(pmu->msgq, gk104_pmu_pg_event, pmu);
 	pmu->sw_area_base = init.sw_managed_area_offset;
 	pmu->sw_area_size = init.sw_managed_area_size;
 	pmu->initmsg_received = true;
 
-	nvkm_wr32(device, 0x10a010, 0x00000050);
+	nvkm_wr32(device, 0x10a010, 0x00000070);
 
 	nvkm_info(subdev, "external PMU booted (ver 0x%08x, hpq 0x%04x, lpq 0x%04x, msgq 0x%04x, sw 0x%04x, route 0x%08x)\n",
 		  GK104_PMU_OS_VERSION, hpq_off, lpq_off, msgq_off,
@@ -525,7 +539,8 @@ struct gk104_pmu_pg_eng_buf_load_cmd {
 	u8 pad0;
 	u8 buf_idx;
 	u8 pad1;
-	u64 dma_addr;
+	u32 dma_addr_lo;
+	u32 dma_addr_hi;
 	u32 dma_size;
 };
 
@@ -667,6 +682,52 @@ gk104_pmu_pg_stat(struct nvkm_pmu *pmu, u8 engine_id, u8 *psize, u16 *poff)
 	return 0;
 }
 
+static int
+gk104_pmu_pg_event(void *priv, struct nvfw_falcon_msg *hdr)
+{
+	struct nvkm_pmu *pmu = priv;
+	u8 *raw = (u8 *)hdr;
+
+	if (hdr->unit_id != GK104_PMU_UNIT_PG || hdr->size < 6)
+		return 0;
+
+	if (raw[4] == 0x2c) {
+		switch (raw[5]) {
+		case GK104_PMU_PG_ENGINE_GR:
+			complete_all(&pmu->pg.disallow_done[0]);
+			break;
+		case GK104_PMU_PG_ENGINE_MS:
+			complete_all(&pmu->pg.disallow_done[1]);
+			break;
+		default:
+			break;
+		}
+	}
+	return 0;
+}
+
+static void
+gk104_pmu_pg_timeout_diag(struct nvkm_pmu *pmu, const char *what,
+			  u8 cmd_type, u8 engine_id, u8 msg)
+{
+	struct nvkm_device *device = pmu->subdev.device;
+
+	nvkm_error(&pmu->subdev,
+		   "PG %s timeout (cmd=%u eng=%u msg=%u): cpuctl=%08x intr=%08x mask=%08x/%08x disp=%08x hpq=%04x/%04x lpq=%04x/%04x msgq=%04x/%04x\n",
+		   what, cmd_type, engine_id, msg,
+		   nvkm_rd32(device, 0x10a100),
+		   nvkm_rd32(device, 0x10a008),
+		   nvkm_rd32(device, 0x10a018),
+		   nvkm_rd32(device, 0x10a010),
+		   nvkm_rd32(device, 0x10a01c),
+		   nvkm_rd32(device, 0x10a4a0),
+		   nvkm_rd32(device, 0x10a4b0),
+		   nvkm_rd32(device, 0x10a4a4),
+		   nvkm_rd32(device, 0x10a4b4),
+		   nvkm_rd32(device, 0x10a4c8),
+		   nvkm_rd32(device, 0x10a4cc));
+}
+
 int
 nvkm_pmu_pg_cmd(struct nvkm_pmu *pmu, u8 engine_id, u8 msg)
 {
@@ -677,12 +738,44 @@ nvkm_pmu_pg_cmd(struct nvkm_pmu *pmu, u8 engine_id, u8 msg)
 		.engine_id = engine_id,
 		.msg = msg,
 	};
+	int slot = -1;
+	int ret;
 
 	if (!pmu || !pmu->initmsg_received || !pmu->hpq)
 		return 0;
 
-	return nvkm_falcon_cmdq_send(pmu->hpq, &cmd.hdr, gk104_pmu_pg_cb,
-				     pmu, msecs_to_jiffies(1000));
+	if (msg == GK104_PMU_PG_MSG_DISALLOW) {
+		if (engine_id == GK104_PMU_PG_ENGINE_GR)
+			slot = 0;
+		else if (engine_id == GK104_PMU_PG_ENGINE_MS)
+			slot = 1;
+		if (slot >= 0)
+			reinit_completion(&pmu->pg.disallow_done[slot]);
+	}
+
+	ret = nvkm_falcon_cmdq_send(pmu->hpq, &cmd.hdr, gk104_pmu_pg_cb,
+				    pmu, msecs_to_jiffies(1000));
+	if (ret) {
+		if (ret == -ETIMEDOUT)
+			gk104_pmu_pg_timeout_diag(pmu, "cmd",
+						  GK104_PMU_PG_CMD_ELPG,
+						  engine_id, msg);
+		return ret;
+	}
+
+	if (slot >= 0) {
+		if (!wait_for_completion_timeout(&pmu->pg.disallow_done[slot],
+						 msecs_to_jiffies(1000))) {
+			gk104_pmu_pg_timeout_diag(pmu, "disallow event",
+						  GK104_PMU_PG_CMD_ELPG,
+						  engine_id, msg);
+			return -ETIMEDOUT;
+		}
+		if (!READ_ONCE(pmu->initmsg_received))
+			return -EIO;
+	}
+
+	return 0;
 }
 
 int
@@ -698,7 +791,8 @@ nvkm_pmu_pg_eng_buf(struct nvkm_pmu *pmu, u8 buf_idx, bool load,
 			.hdr.size = sizeof(cmd),
 			.cmd_type = GK104_PMU_PG_CMD_ENG_BUF_LOAD,
 			.buf_idx = buf_idx,
-			.dma_addr = dma_addr,
+			.dma_addr_lo = lower_32_bits(dma_addr),
+			.dma_addr_hi = upper_32_bits(dma_addr),
 			.dma_size = BIT(24) | (size & 0x00ffffff),
 		};
 
@@ -1105,8 +1199,11 @@ gk104_pmu_fw_fini(struct nvkm_pmu *pmu)
 	}
 	nvkm_wr32(device, 0x10a014, 0x0000ffff);
 	flush_work(&pmu->recv.work);
+	nvkm_falcon_msgq_set_event(pmu->msgq, NULL, NULL);
 	nvkm_falcon_cmdq_fini(pmu->lpq);
 	nvkm_falcon_cmdq_fini(pmu->hpq);
+	complete_all(&pmu->pg.disallow_done[0]);
+	complete_all(&pmu->pg.disallow_done[1]);
 	pmu->sw_area_base = 0;
 	pmu->sw_area_size = 0;
 	WRITE_ONCE(pmu->initmsg_received, false);
@@ -1152,6 +1249,8 @@ gk104_pmu_fw_intr(struct nvkm_pmu *pmu)
 		WRITE_ONCE(pmu->pg.gr_enabled, false);
 		WRITE_ONCE(pmu->pg.elpg, false);
 		WRITE_ONCE(pmu->initmsg_received, false);
+		complete_all(&pmu->pg.disallow_done[0]);
+		complete_all(&pmu->pg.disallow_done[1]);
 		nvkm_wr32(device, 0x10a004, 0x00000020);
 		intr &= ~0x00000020;
 	}
@@ -1165,6 +1264,8 @@ gk104_pmu_fw_intr(struct nvkm_pmu *pmu)
 		WRITE_ONCE(pmu->pg.gr_enabled, false);
 		WRITE_ONCE(pmu->pg.elpg, false);
 		WRITE_ONCE(pmu->initmsg_received, false);
+		complete_all(&pmu->pg.disallow_done[0]);
+		complete_all(&pmu->pg.disallow_done[1]);
 		nvkm_wr32(device, 0x10a004, 0x00000010);
 		intr &= ~0x00000010;
 	}

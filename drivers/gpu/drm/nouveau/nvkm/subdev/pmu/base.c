@@ -167,6 +167,8 @@ nvkm_pmu_ctor(const struct nvkm_pmu_fwif *fwif, struct nvkm_device *device,
 		return ret;
 
 	init_completion(&pmu->wpr_ready);
+	init_completion(&pmu->pg.disallow_done[0]);
+	init_completion(&pmu->pg.disallow_done[1]);
 	return 0;
 }
 

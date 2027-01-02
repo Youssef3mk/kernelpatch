@@ -2373,14 +2373,21 @@ static void
 gf100_gr_elpg_fini_locked(struct gf100_gr *gr)
 {
 	struct nvkm_pmu *pmu = gr->base.engine.subdev.device->pmu;
+	int ret;
 
 	if (!gr->elpg.active)
 		return;
 
 	nvkm_pmu_pg_stat_log(pmu, 0);
-	nvkm_pmu_pg_enable(pmu, 0, false);
-	nvkm_pmu_pg_eng_buf(pmu, 2, false, 0, 0);
-	nvkm_pmu_pg_eng_buf(pmu, 1, false, 0, 0);
+	ret = nvkm_pmu_pg_enable(pmu, 0, false);
+	if (ret) {
+		nvkm_warn(&gr->base.engine.subdev,
+			  "GR ELPG disable failed (%d), skipping buffer unload\n",
+			  ret);
+	} else {
+		nvkm_pmu_pg_eng_buf(pmu, 2, false, 0, 0);
+		nvkm_pmu_pg_eng_buf(pmu, 1, false, 0, 0);
+	}
 	gr->elpg.active = false;
 	if (gr->fecs.elpg_ctxsw_held) {
 		nvkm_pmu_pg_allow(pmu, 0);

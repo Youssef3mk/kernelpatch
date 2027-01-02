@@ -213,5 +213,7 @@ void nvkm_falcon_msgq_init(struct nvkm_falcon_msgq *,
 			   u32 index, u32 offset, u32 size);
 bool nvkm_falcon_msgq_empty(struct nvkm_falcon_msgq *);
 int nvkm_falcon_msgq_recv_initmsg(struct nvkm_falcon_msgq *, void *, u32 size);
+void nvkm_falcon_msgq_set_event(struct nvkm_falcon_msgq *,
+				nvkm_falcon_qmgr_callback, void *priv);
 void nvkm_falcon_msgq_recv(struct nvkm_falcon_msgq *);
 #endif
