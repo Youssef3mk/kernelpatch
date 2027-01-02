@@ -410,15 +410,16 @@ nouveau_debugfs_elpg_get(struct seq_file *m, void *data)
 	}
 
 	{
-		u16 samples[6] = {};
+		u16 samples[7] = {};
 		u32 events = 0;
 		u8 last_dir = 0, last_group = 0, last_pct = 0;
 
 		if (!nvkm_pmu_perfmon_query(pmu, samples, &events,
 					    &last_dir, &last_group, &last_pct))
-			seq_printf(m, "PERFMON: s0=%u.%02u%% s1=%u.%02u%% s3=%u.%02u%% s4=%u.%02u%% s5=%u.%02u%% s6=%u.%02u%% events=%u last=%u/%u/%u%%\n",
+			seq_printf(m, "PERFMON: s0=%u.%02u%% s1=%u.%02u%% s2=%u.%02u%% s3=%u.%02u%% s4=%u.%02u%% s5=%u.%02u%% s6=%u.%02u%% events=%u last=%u/%u/%u%%\n",
 				   samples[0] / 100, samples[0] % 100,
 				   samples[1] / 100, samples[1] % 100,
+				   samples[6] / 100, samples[6] % 100,
 				   samples[2] / 100, samples[2] % 100,
 				   samples[3] / 100, samples[3] % 100,
 				   samples[4] / 100, samples[4] % 100,

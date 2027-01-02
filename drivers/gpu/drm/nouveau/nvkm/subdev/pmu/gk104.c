@@ -1148,7 +1148,7 @@ gk104_pmu_idle_counters_init(struct nvkm_device *device)
 #define GK104_PMU_PERFMON_CMD_DEINIT	0x01
 #define GK104_PMU_PERFMON_CMD_STOP	0x03
 #define GK104_PMU_PERFMON_CMD_QUERY	0x04
-#define GK104_PMU_PERFMON_SENSORS	6
+#define GK104_PMU_PERFMON_SENSORS	7
 
 struct gk104_pmu_dmem_rpc_cmd {
 	struct nvfw_falcon_cmd hdr;
@@ -1286,12 +1286,24 @@ gk104_pmu_perfmon_init(struct nvkm_pmu *pmu)
 			{ .counter_id = 4, .flags = 0, .sensor_flags = 0x0008 },
 			{ .counter_id = 5, .flags = 0, .sensor_flags = 0x0000 },
 			{ .counter_id = 6, .flags = 0, .sensor_flags = 0x0011 },
+			{ .counter_id = 2, .flags = 0, .sensor_flags = 0x0000,
+			  .param0 = 0x27102710 },
 		},
 	};
 	int ret;
 
 	if (!READ_ONCE(pmu->pg.elpg))
 		gk104_pmu_idle_counters_init(device);
+
+	/*
+	 * Separate VDEC (slot 1), CE0|1|2 (slot 2), and GR (slot 3) inside
+	 * hardware PERFMON counters. Slot 2 is unused by NVIDIA's PERFMON
+	 * table, and VENC is already dedicated in slot 6.
+	 */
+	nvkm_wr32(device, 0x10a514, 0x00000070);
+	nvkm_wr32(device, 0x10a524, 0x00380000);
+	nvkm_mask(device, 0x10a52c, 0x00000003, 0x00000002);
+	nvkm_wr32(device, 0x10a534, 0x00000001);
 
 	reinit_completion(&pmu->perfmon.init_done);
 	ret = gk104_pmu_perfmon_rpc(pmu, &req, sizeof(req), 0x0280);
@@ -1325,7 +1337,7 @@ gk104_pmu_perfmon_fini(struct nvkm_pmu *pmu)
 }
 
 int
-nvkm_pmu_perfmon_query(struct nvkm_pmu *pmu, u16 samples[6], u32 *events,
+nvkm_pmu_perfmon_query(struct nvkm_pmu *pmu, u16 samples[7], u32 *events,
 		       u8 *last_dir, u8 *last_group, u8 *last_pct)
 {
 	struct gk104_pmu_perfmon_query_rpc req = {

@@ -655,7 +655,7 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[NOUVEAU_HW_BUSY_ENGIN
 	 * Never overwrite those registers; serve sysfs reads from PERFMON.
 	 */
 	if (nvkm_pmu_owns_idle_counters(device->pmu)) {
-		u16 samples[6] = {};
+		u16 samples[7] = {};
 
 		if (!nvkm_pmu_perfmon_query(device->pmu, samples,
 					    NULL, NULL, NULL, NULL)) {
@@ -665,6 +665,8 @@ nouveau_hw_busy_sample(struct nouveau_drm *drm, u8 out_pct[NOUVEAU_HW_BUSY_ENGIN
 				min_t(u32, 100U, samples[3] / 100U);
 			out_pct[NOUVEAU_PPWR_VDEC] =
 				min_t(u32, 100U, samples[1] / 100U);
+			out_pct[NOUVEAU_PPWR_CE] =
+				min_t(u32, 100U, samples[6] / 100U);
 			out_pct[NOUVEAU_PPWR_VENC] =
 				min_t(u32, 100U, samples[5] / 100U);
 		}
